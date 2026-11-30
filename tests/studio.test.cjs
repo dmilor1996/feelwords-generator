@@ -2,13 +2,14 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
+const TopicDictionary=require('../assets/topic-dictionary.js');
 const vm=require('node:vm');
 const {webcrypto}=require('node:crypto');
 const {parseHTML}=require('linkedom');
 const StudioCore=require('../assets/studio-core.js');
 const StudioPrint=require('../assets/print-layout.js');
 const root=path.join(__dirname,'..');
-function launch(){
+function launch({failLetterOnce=''}={}){
   const {window,document}=parseHTML(fs.readFileSync(path.join(root,'index.html'),'utf8'));
   // Linkedom does not implement browser-only dialog, select setters, or layout.
   document.querySelectorAll('dialog').forEach(d=>{d.showModal=()=>d.setAttribute('open','');d.close=()=>d.removeAttribute('open');});
@@ -30,11 +31,21 @@ function launch(){
       initialize:()=>{bindEvents();bindStudioEvents();Reverse.init();renderConstructor(true);renderBooks();renderTopics();}
     };
   `);
-  const fetch=async()=>({ok:true,text:async()=>"apple\t/ˈæpəl/\nzebra\t/ˈzibɹə/"});
-  const context={window,document,fetch,StudioCore,StudioPrint,crypto:webcrypto,console,navigator:{},performance:{now:()=>Date.now()},setTimeout:(fn,ms)=>setTimeout(fn,Math.min(ms,10)),clearTimeout,setInterval:()=>0,Uint8Array,TextEncoder,TextDecoder,Blob,URL};
+  const fetch=async url=>{
+    if(!url.includes('lexicon/'))return {ok:true,text:async()=>"apple\t/ˈæpəl/\nzebra\t/ˈzibɹə/"};
+    if(failLetterOnce && url.endsWith('/'+failLetterOnce+'.json.gz')){
+      failLetterOnce='';return new Response(null,{status:503});
+    }
+    return new Response(fs.readFileSync(path.join(root,url)));
+  };
+  const context={window,document,fetch,TopicDictionary,Response,DecompressionStream,StudioCore,StudioPrint,crypto:webcrypto,console,navigator:{},performance:{now:()=>Date.now()},setTimeout:(fn,ms)=>setTimeout(fn,Math.min(ms,10)),clearTimeout,setInterval:()=>0,Uint8Array,TextEncoder,TextDecoder,Blob,URL};
   vm.runInNewContext(app,context);
   const api=window.__studio;api.initialize();
   return {api,window,document,navigator:context.navigator,$:id=>document.getElementById(id)};
+}
+async function waitFor(fn){
+  for(let i=0;i<200;i++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,10));}
+  assert.fail('Timed out waiting for dictionary');
 }
 function board(api,name='Космос',word='ОРБИТА'){
   const b=api.emptyBoard();b.id=name;b.name=name;b.raw=word;b.words=[word];b.grid=Array(225).fill('Х');for(let i=0;i<word.length;i++)b.grid[i]=word[i];b.placements=[{word,cells:[...word].map((_,i)=>i)}];return b;
@@ -336,21 +347,74 @@ test('book glossary deduplicates, sorts, prints last and preserves manual IPA on
 test('copy book or selected topics, marking missing and manual entries, without changing book',async()=>{
   const {api,$,navigator,window}=launch();
   const b=book(api);
-  b.topics[0].words=['APPLE','MISSING'];b.topics[1].words=['APPLE','ZEBRA'];
+  b.topics[0].words=['APPLE','XXQZZ'];b.topics[1].words=['APPLE','ZEBRA'];
   for(const t of b.topics)t.raw=t.words.join(' ');
   b.pronunciations={zebra:'/example/'};api.attachBook(b);api.openTopicInConstructor(b.id,0);
   const old=JSON.stringify(b);const copied=[];window.isSecureContext=true;
   navigator.clipboard={writeText:async text=>copied.push(text)};
-  await new Promise(resolve=>setTimeout(resolve,10));
-  assert.match($('topicIpaList').textContent,/missingНет транскрипции/);
+  await waitFor(()=>$('topicIpaList').textContent.includes('Нет перевода'));
+  assert.match($('topicIpaList').textContent,/xxqzzНет транскрипции/);
   await $('copyTopicIpa').onclick();
-  assert.equal(copied[0],'apple\t/ˈæpəl/\tСловарь\nmissing\tНет транскрипции');
+  assert.match(copied[0],/apple\t\/ˈæpəl\/\t[^\n]*Первая\tСловарь/);
+  assert.match(copied[0],/xxqzz\t/);
   $('glossaryButton').click();await $('copyGlossary').onclick();
-  assert.equal(copied[1],copied[0]+'\nzebra\t/example/\tРучная запись');
+  assert.match(copied[1],/Первая \/ Вторая/);
+  assert.match(copied[1],/zebra\t\/example\/[^\n]+Ручная запись/);
   $('clearGlossary').click();assert.ok($('copyGlossary').disabled);
   const boxes=$('glossaryTopics').querySelectorAll('input');boxes[1].checked=true;boxes[1].onchange();
-  await $('copyGlossary').onclick();assert.doesNotMatch(copied[2],/missing/);
+  await $('copyGlossary').onclick();assert.doesNotMatch(copied[2],/xxqzz/);
   $('selectAllGlossary').click();$('onlyMissing').checked=true;$('onlyMissing').onchange();
-  await $('copyGlossary').onclick();assert.equal(copied[3],'missing\tНет транскрипции');
+  await $('copyGlossary').onclick();assert.match(copied[3],/^xxqzz\tНет транскрипции\tНет перевода\tПервая\t$/);
   assert.equal(JSON.stringify(b),old);
+});
+
+test('dictionary uses attested US IPA, keeps spelling alternatives pending and scopes senses to a topic',async()=>{
+  const {api,$,navigator,window}=launch();
+  const b=book(api);
+  Object.assign(b.topics[0],{name:'Бейсбол',words:['BAT','HOODIE','BLACKHOLE'],raw:'BAT HOODIE BLACKHOLE'});
+  Object.assign(b.topics[1],{name:'Животные',words:['BAT'],raw:'BAT'});
+  api.attachBook(b);api.openTopicInConstructor(b.id,0);
+  await waitFor(()=>$('topicIpaList').textContent.includes('/ˈhʊdi/'));
+  const entry=(id,w)=>[...$(id).querySelectorAll('p')].find(p=>p.querySelector('b').textContent===w);
+  assert.match(entry('topicIpaList','bat').textContent,/По теме: би́та/);
+  const hole=entry('topicIpaList','blackhole');
+  assert.match(hole.textContent,/Нет транскрипции/);
+  hole.querySelector('button').click();
+  assert.match($('senseIpa').textContent,/black hole · \/blæk ˈhoʊl\//);
+  Object.defineProperty($('senseIpa'),'value',{get:()=> '0',configurable:true});
+  $('senseRu').value='чёрная дыра';$('saveSense').click();
+  assert.match(entry('topicIpaList','blackhole').textContent,/Wiktionary · US · выбрано/);
+  Object.defineProperty($('senseIpa'),'value',{get:()=> '',configurable:true});
+  for(const [index,translation] of [[0,'бита'],[1,'летучая мышь']]){
+    api.openTopicInConstructor(b.id,index);
+    const bat=entry('topicIpaList','bat');
+    if(index)assert.match(bat.textContent,/По теме: лету́чая мышь/);
+    bat.querySelector('button').click();
+    $('senseRu').value=translation;$('saveSense').click();
+  }
+  $('glossaryButton').click();
+  const copied=[];window.isSecureContext=true;navigator.clipboard={writeText:async t=>copied.push(t)};
+  await $('copyGlossary').onclick();
+  assert.match(copied[0],/bat\t[^\n]*бита\tБейсбол/);
+  assert.match(copied[0],/bat\t[^\n]*летучая мышь\tЖивотные/);
+  const restored=api.validateState(api.state()).books[b.id];
+  assert.equal(restored.topics[0].wordNotes.words.blackhole.head,'black hole');
+  assert.equal(restored.topics[1].wordNotes.words.bat.ru,'летучая мышь');
+});
+
+test('failed lexical shard can be retried and an unconfirmed sense never passes glossary print validation',async()=>{
+  const {api,$}=launch({failLetterOnce:'b'});
+  const b=book(api);
+  b.topics=[board(api,'Бейсбол','BAT')];
+  api.attachBook(b);api.openTopicInConstructor(b.id,0);
+  await waitFor(()=>$('topicIpaStatus').textContent.includes('Словарь недоступен'));
+  $('findTopicWords').click();
+  await waitFor(()=>$('topicIpaList').textContent.includes('По теме: би́та'));
+  api.openExport('book');
+  assert.match($('glossarySummary').textContent,/Без перевода: 1/);
+  assert.equal($('performExportButton').disabled,true);
+  $('editGlossary').click();$('glossaryList').querySelector('button').click();
+  $('saveSense').click();$('closeGlossary').click();api.renderExport();
+  assert.equal($('performExportButton').disabled,false);
+  $('previewGlossary').click();assert.match($('printPreview').srcdoc,/би́та/);
 });

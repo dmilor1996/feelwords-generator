@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const TopicDictionary=require('../assets/topic-dictionary.js');
 const vm = require("node:vm");
 const { webcrypto } = require("node:crypto");
 
@@ -62,7 +63,7 @@ function launch() {
     expose + '\n    window.addEventListener("DOMContentLoaded", init);');
   assert.notEqual(code, application, "test hooks inserted");
   vm.runInNewContext(code, {
-    window, document, crypto: webcrypto, setTimeout, clearTimeout,
+    window, document, TopicDictionary, crypto: webcrypto, setTimeout, clearTimeout,
     StudioCore: require("../assets/studio-core.js"), StudioPrint: require("../assets/print-layout.js"),
     navigator: {}, performance: { now: () => Date.now() },
     Uint8Array, console, TextEncoder, TextDecoder,

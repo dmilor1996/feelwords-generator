@@ -82,9 +82,10 @@
             <div id="generationStatus" class="muted small-text" role="status"></div>
           </div>
           <section id="topicIpa" class="card stack" hidden>
-            <strong>Произношение слов темы</strong>
-            <span class="muted small-text">Американский английский · IPA</span>
+            <strong>Словарь темы</strong>
+            <span class="muted small-text">Американское произношение и перевод на русский</span>
             <div id="topicIpaStatus" role="status"></div><div id="topicIpaList" class="ipa-list"></div>
+            <button type="button" id="findTopicWords">Найти недостающие</button>
             <button type="button" id="copyTopicIpa">Скопировать слова темы</button>
             <button type="button" id="retryTopicIpa" hidden>Повторить загрузку</button>
           </section>
@@ -360,12 +361,13 @@
 
   <dialog id="glossaryDialog" aria-labelledby="glossaryHeading">
     <div class="row between"><h2 id="glossaryHeading">Словарь книги</h2><button id="closeGlossary" aria-label="Закрыть словарь">×</button></div>
-    <p class="small-text">Американский английский · IPA. Источник — <a href="https://github.com/open-dict-data/ipa-dict" target="_blank" rel="noopener">ipa-dict (CMUdict)</a>. Для слов с несколькими чтениями проверьте, какое подходит по смыслу.</p>
+    <p class="small-text">Американский английский · IPA. Источник — <a href="https://github.com/open-dict-data/ipa-dict" target="_blank" rel="noopener">ipa-dict (CMUdict)</a>. Второй источник IPA и русских переводов — <a href="assets/lexicon/LICENSE.txt" target="_blank" rel="noopener">Wiktionary (через Kaikki)</a>. Выберите значение с учётом темы.</p>
     <details id="glossaryScope"><summary id="glossaryScopeTitle">Темы книги</summary>
       <div class="row"><button id="selectAllGlossary">Выбрать все</button><button id="clearGlossary">Снять выбор</button></div>
       <div id="glossaryTopics"></div></details>
     <label for="glossarySearch">Найти слово</label><input id="glossarySearch" type="search">
     <label><input id="onlyMissing" type="checkbox"> Только без транскрипции</label>
+    <button id="findBookWords" type="button">Найти недостающие</button>
     <p id="glossaryCount" role="status"></p><button id="copyGlossary" type="button" class="primary">Скопировать словарь</button>
     <span id="copyGlossaryStatus" role="status"></span>
     <button id="retryBookIpa" type="button" hidden>Повторить загрузку</button><div id="glossaryList" class="ipa-list"></div>
@@ -373,6 +375,15 @@
     <label for="glossaryCorrections">По одному слову на строку, например apple /ˈæpəl/. Можно вставить список целиком.</label>
     <textarea id="glossaryCorrections" rows="5"></textarea><button id="saveGlossary">Сохранить правки</button>
     <p id="glossaryFeedback" role="status"></p></details>
+  </dialog>
+  <dialog id="senseDialog" aria-labelledby="senseHeading">
+    <div class="row between"><h2 id="senseHeading"></h2><button id="closeSense" aria-label="Закрыть">×</button></div>
+    <p id="senseContext"></p>
+    <label for="senseChoices">Словарные значения</label><select id="senseChoices"></select>
+    <label for="senseRu">Перевод для этой темы</label><input id="senseRu" maxlength="120">
+    <label for="senseIpa">Американская транскрипция</label><select id="senseIpa"></select>
+    <p id="senseLinks"></p>
+    <div class="actions"><button id="saveSense" class="primary">Сохранить для темы</button></div>
   </dialog>
   <dialog id="typoModal">
     <h2>Типография: Вектор и 300 DPI</h2>
@@ -577,6 +588,7 @@
 
   <script defer src="assets/studio-core.js"></script>
   <script defer src="assets/print-layout.js"></script>
+  <script defer src="assets/topic-dictionary.js"></script>
   <script defer src="assets/app.js"></script>
 
 </body>

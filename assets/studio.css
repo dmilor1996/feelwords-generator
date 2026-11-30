@@ -42,3 +42,10 @@ main{padding:25px 32px 70px}.stack{gap:16px}.card{background:var(--panel);border
 #glossaryTopics{display:grid;max-height:13rem;overflow:auto;margin:.5rem 0}
 #glossaryTopics label{padding:.3rem}
 #glossaryScope summary{cursor:pointer;padding:.5rem 0}
+
+.ipa-list .word-entry{align-items:start;overflow-wrap:anywhere}
+.word-entry button{display:block;margin-top:.3rem;font-size:.78rem;padding:.25rem .5rem}
+.word-entry a{font-size:.77rem}
+#senseDialog{width:min(36rem,94vw)}
+#senseDialog select,#senseDialog input{display:block;width:100%;margin:.3rem 0 1rem}
+#senseContext{overflow-wrap:anywhere}

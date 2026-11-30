@@ -1,0 +1,10 @@
+Source: English Wiktionary contributors, https://en.wiktionary.org/
+Extracted from the English dictionary via Kaikki / Wiktextract:
+https://kaikki.org/dictionary/English/kaikki.org-dictionary-English.jsonl.gz
+Snapshot served with Last-Modified 2026-10-30. This adapted index of word
+forms, US pronunciations and Russian translations grouped by sense is
+distributed under Creative Commons Attribution-ShareAlike 4.0 International:
+https://creativecommons.org/licenses/by-sa/4.0/
+The original contributors and revisions for each displayed headword are
+available from its Wiktionary page and page history. The data was filtered
+and regrouped by scripts/build-lexicon.py.
