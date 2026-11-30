@@ -18,8 +18,8 @@
     if(sheets!=='puzzle')boards.forEach((b,i)=>result.push(...puzzle(b,i,true)));
     if(book) for(let start=0;start<glossary.length;start+=40){
       const rows=glossary.slice(start,start+40);
-      const column=items=>items.map(([word,ipa])=>`<div class="entry"><b>${esc(word)}</b><span>${esc(ipa||'—')}</span></div>`).join('');
-      result.push(`<div class="eyebrow">СЛОВАРЬ / ENGLISH (US)</div><h1>Словарь</h1><p class="rules">Американское произношение · IPA</p><div class="glossary"><div>${column(rows.slice(0,20))}</div><div>${column(rows.slice(20))}</div></div>`);
+      const column=items=>items.map(([word,ipa,source])=>`<div class="entry"><b>${esc(word)}</b><span>${esc(ipa||'Нет транскрипции')}${source==='Ручная запись'?' *':''}</span></div>`).join('');
+      result.push(`<div class="eyebrow">СЛОВАРЬ / ENGLISH (US)</div><h1>Словарь</h1><p class="rules">Американское произношение · IPA${rows.some(row=>row[2]==='Ручная запись')?' · * ручная запись':''}</p><div class="glossary"><div>${column(rows.slice(0,20))}</div><div>${column(rows.slice(20))}</div></div>`);
     }
     return result.map((content,i)=>`<section class="page">${content}<footer><span>${esc(title)}</span><span>${i+1} / ${result.length}</span></footer></section>`);
   }

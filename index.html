@@ -81,6 +81,13 @@
             <button id="generateButton" class="primary">Создать сетку</button><button id="saveTopicButton">В библиотеку</button>
             <div id="generationStatus" class="muted small-text" role="status"></div>
           </div>
+          <section id="topicIpa" class="card stack" hidden>
+            <strong>Произношение слов темы</strong>
+            <span class="muted small-text">Американский английский · IPA</span>
+            <div id="topicIpaStatus" role="status"></div><div id="topicIpaList" class="ipa-list"></div>
+            <button type="button" id="copyTopicIpa">Скопировать слова темы</button>
+            <button type="button" id="retryTopicIpa" hidden>Повторить загрузку</button>
+          </section>
           <p class="muted small-text side-note">Черновик сохраняется автоматически.<br>Можно вернуться к нему позже.</p>
         </aside>
         <div class="studio-canvas stack">
@@ -353,10 +360,15 @@
 
   <dialog id="glossaryDialog" aria-labelledby="glossaryHeading">
     <div class="row between"><h2 id="glossaryHeading">Словарь книги</h2><button id="closeGlossary" aria-label="Закрыть словарь">×</button></div>
-    <p>Английские слова · американское произношение (IPA)</p>
+    <p class="small-text">Американский английский · IPA. Источник — <a href="https://github.com/open-dict-data/ipa-dict" target="_blank" rel="noopener">ipa-dict (CMUdict)</a>. Для слов с несколькими чтениями проверьте, какое подходит по смыслу.</p>
+    <details id="glossaryScope"><summary id="glossaryScopeTitle">Темы книги</summary>
+      <div class="row"><button id="selectAllGlossary">Выбрать все</button><button id="clearGlossary">Снять выбор</button></div>
+      <div id="glossaryTopics"></div></details>
     <label for="glossarySearch">Найти слово</label><input id="glossarySearch" type="search">
     <label><input id="onlyMissing" type="checkbox"> Только без транскрипции</label>
-    <p id="glossaryCount" role="status"></p><div id="glossaryList"></div>
+    <p id="glossaryCount" role="status"></p><button id="copyGlossary" type="button" class="primary">Скопировать словарь</button>
+    <span id="copyGlossaryStatus" role="status"></span>
+    <button id="retryBookIpa" type="button" hidden>Повторить загрузку</button><div id="glossaryList" class="ipa-list"></div>
     <details><summary>Свои транскрипции</summary>
     <label for="glossaryCorrections">По одному слову на строку, например apple /ˈæpəl/. Можно вставить список целиком.</label>
     <textarea id="glossaryCorrections" rows="5"></textarea><button id="saveGlossary">Сохранить правки</button>

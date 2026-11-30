@@ -318,6 +318,7 @@ test('reopened export preview still switches PDF pages and SVG formats',()=>{
 test('book glossary deduplicates, sorts, prints last and preserves manual IPA on restore',async()=>{
   const {api,$}=launch();
   const b=book(api);b.topics[0].words=['ZEBRA','Apple'];b.topics[1].words=['APPLE','OOV'];
+  for(const t of b.topics)t.raw=t.words.join(' ');
   api.attachBook(b);api.openTopicInConstructor(b.id,0);
   const original=JSON.stringify(b.topics);
   api.openExport('book');await new Promise(resolve=>setTimeout(resolve,10));
@@ -331,4 +332,25 @@ test('book glossary deduplicates, sorts, prints last and preserves manual IPA on
   assert.ok(html.indexOf('<b>oov')<html.indexOf('<b>zebra'));
   assert.match(html,/ˈæpəl/);assert.match(html,/\/u\//);
   assert.equal(JSON.stringify(b.topics),original);
+});
+test('copy book or selected topics, marking missing and manual entries, without changing book',async()=>{
+  const {api,$,navigator,window}=launch();
+  const b=book(api);
+  b.topics[0].words=['APPLE','MISSING'];b.topics[1].words=['APPLE','ZEBRA'];
+  for(const t of b.topics)t.raw=t.words.join(' ');
+  b.pronunciations={zebra:'/example/'};api.attachBook(b);api.openTopicInConstructor(b.id,0);
+  const old=JSON.stringify(b);const copied=[];window.isSecureContext=true;
+  navigator.clipboard={writeText:async text=>copied.push(text)};
+  await new Promise(resolve=>setTimeout(resolve,10));
+  assert.match($('topicIpaList').textContent,/missingНет транскрипции/);
+  await $('copyTopicIpa').onclick();
+  assert.equal(copied[0],'apple\t/ˈæpəl/\tСловарь\nmissing\tНет транскрипции');
+  $('glossaryButton').click();await $('copyGlossary').onclick();
+  assert.equal(copied[1],copied[0]+'\nzebra\t/example/\tРучная запись');
+  $('clearGlossary').click();assert.ok($('copyGlossary').disabled);
+  const boxes=$('glossaryTopics').querySelectorAll('input');boxes[1].checked=true;boxes[1].onchange();
+  await $('copyGlossary').onclick();assert.doesNotMatch(copied[2],/missing/);
+  $('selectAllGlossary').click();$('onlyMissing').checked=true;$('onlyMissing').onchange();
+  await $('copyGlossary').onclick();assert.equal(copied[3],'missing\tНет транскрипции');
+  assert.equal(JSON.stringify(b),old);
 });

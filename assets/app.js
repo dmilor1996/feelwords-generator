@@ -1308,6 +1308,7 @@
 
     function updateInputWarnings() {
       const parsed = parseWords($("wordsInput").value);
+      renderTopicIpa(parsed.words);
       $("wordCount").textContent = `${parsed.words.length} слов`;
 
       const warnings = [];
@@ -1633,6 +1634,7 @@
         const actionsDiv = node("div", "row", "");
         actionsDiv.style.justifyContent = "flex-end";
 
+        actionsDiv.append(action("Словарь", () => openGlossary(topic.id), "small"));
         actionsDiv.append(action(" Сетка", () => openTopicInConstructor(activeBookId, idx), "small primary"));
 
         actionsDiv.append(action("", async () => {
@@ -2068,7 +2070,7 @@
           area.value = String(text);
           area.setAttribute("readonly", "");
           area.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none";
-          document.body.append(area);
+          (previousFocus?.closest?.('dialog[open]') || document.body).append(area);
           area.focus();
           area.select();
           if (typeof area.setSelectionRange === "function") area.setSelectionRange(0, area.value.length);
@@ -2781,32 +2783,86 @@
         pronunciations=entries;
       }).catch(()=>{glossaryError=true;}).finally(()=>{
         pronunciationLoad=null;
+        renderTopicIpa(parseWords($('wordsInput').value).words);
         if($('glossaryDialog').open)renderGlossary();
         if($('exportDialog').open)renderExport();
       });
     }
-    function glossaryRows(book){
-      const words=new Set((book?.topics||[]).flatMap(t=>(t.words||[]).map(w=>String(w).trim().toLowerCase()).filter(Boolean)));
-      return [...words].sort((a,b)=>a.localeCompare(b,'en')).map(w=>[w,
-        (Object.hasOwn(book.pronunciations||{},w)?book.pronunciations[w]:null)||pronunciations?.get(w)||'']);
+    const noIpa='Нет транскрипции';
+    function wordRows(words,book){
+      const unique=new Set(words.map(w=>String(w).trim().toLowerCase()).filter(Boolean));
+      return [...unique].sort((a,b)=>a.localeCompare(b,'en')).map(word=>{
+        const manual=Object.hasOwn(book?.pronunciations||{},word);
+        const ipa=manual?book.pronunciations[word]:pronunciations?.get(word)||'';
+        const source=manual?'Ручная запись':ipa.includes('/, /')?'Словарь · несколько вариантов':ipa?'Словарь':'';
+        return [word,ipa,source];
+      });
+    }
+    function glossaryRows(book,topics=book?.topics||[]){
+      return wordRows(topics.flatMap(t=>t.words||[]),book);
+    }
+    function renderIpaList(id,rows){
+      $(id).innerHTML=rows.map(([word,ipa,source])=>`<p><b>${StudioPrint.esc(word)}</b><span>${StudioPrint.esc(ipa||noIpa)}<small>${source}</small></span></p>`).join('');
+    }
+    function copyIpa(rows){
+      const text=rows.map(([word,ipa,source])=>[word,ipa||noIpa,source].filter(Boolean).join('\t')).join('\n');
+      return copyText(text,`Скопировано слов: ${rows.length}`);
+    }
+    function ipaLoadStatus(){
+      return glossaryError?'Не удалось загрузить базу IPA.':'Загрузка базы IPA…';
+    }
+    function renderTopicIpa(words){
+      $('topicIpa').hidden=!words.length;
+      if(!words.length)return;
+      if(!glossaryError)loadPronunciations();
+      const rows=wordRows(words,isBookEditor()?state.books[activeBookId]:null);
+      $('topicIpaStatus').textContent=pronunciations?`Слов: ${rows.length} · без транскрипции: ${rows.filter(r=>!r[1]).length}`:ipaLoadStatus();
+      $('retryTopicIpa').hidden=!glossaryError;
+      $('copyTopicIpa').disabled=!pronunciations;
+      renderIpaList('topicIpaList',pronunciations?rows:[]);
+    }
+    function topicWordList(topic){
+      return topic.raw?.trim()?parseWords(topic.raw).words:topic.words||[];
+    }
+    function selectedGlossaryRows(){
+      const book=state.books[activeBookId];
+      const ids=new Set([...$('glossaryTopics').querySelectorAll('input')].filter(el=>el.checked).map(el=>el.value));
+      return wordRows((book?.topics||[]).filter(t=>ids.has(t.id)).flatMap(topicWordList),book);
+    }
+    function visibleGlossaryRows(rows){
+      const search=$('glossarySearch').value.trim().toLowerCase();
+      return rows.filter(([word,ipa])=>word.includes(search)&&(!$('onlyMissing').checked||!ipa));
     }
     function renderGlossary(){
-      const rows=glossaryRows(state.books[activeBookId]);
-      const search=$('glossarySearch').value.trim().toLowerCase();
-      const shown=rows.filter(([w,v])=>w.includes(search)&&(!$('onlyMissing').checked||!v));
-      $('glossaryCount').textContent=glossaryError?'Не удалось загрузить базу IPA. Откройте словарь ещё раз.':!pronunciations?'Загрузка базы IPA…':`Слов: ${rows.length} · без транскрипции: ${rows.filter(r=>!r[1]).length} · показано: ${shown.length}`;
-      $('glossaryList').innerHTML=shown.map(([w,v])=>`<p><b>${StudioPrint.esc(w)}</b><span>${StudioPrint.esc(v||'—')}</span></p>`).join('');
+      const boxes=[...$('glossaryTopics').querySelectorAll('input')];
+      const count=boxes.filter(el=>el.checked).length;
+      $('glossaryScopeTitle').textContent=count===boxes.length?`Все темы (${count})`:`Выбрано тем: ${count} из ${boxes.length}`;
+      const rows=selectedGlossaryRows(),shown=visibleGlossaryRows(rows);
+      $('glossaryCount').textContent=!pronunciations?ipaLoadStatus():`Слов: ${rows.length} · без транскрипции: ${rows.filter(r=>!r[1]).length} · показано: ${shown.length}`;
+      $('retryBookIpa').hidden=!glossaryError;
+      $('copyGlossary').disabled=!pronunciations||!shown.length;
+      $('copyGlossary').textContent=`Скопировать ${$('onlyMissing').checked||$('glossarySearch').value?'показанные слова':'словарь'} (${shown.length})`;
+      $('copyGlossaryStatus').textContent='';
+      renderIpaList('glossaryList',pronunciations?shown:[]);
     }
-    function openGlossary(){
+    function openGlossary(topicId){
       const book=state.books[activeBookId];if(!book)return;
       $('glossarySearch').value='';$('onlyMissing').checked=false;
+      $('glossaryScope').open=false;
+      $('glossaryTopics').replaceChildren();
+      for(const topic of book.topics){
+        const label=document.createElement('label');
+        const box=document.createElement('input');
+        box.type='checkbox';box.value=topic.id;box.checked=topicId===undefined||topic.id===topicId;
+        box.onchange=renderGlossary;label.append(box,' '+topic.name);$('glossaryTopics').append(label);
+      }
       $('glossaryCorrections').value=Object.entries(book.pronunciations||{}).map(([w,v])=>w+' '+v).join('\n');
       $('glossaryFeedback').textContent='';
       $('glossaryDialog').showModal();loadPronunciations();renderGlossary();
     }
     function savePronunciations(){
       const book=state.books[activeBookId];if(!book)return;
-      const allowed=new Set(glossaryRows(book).map(r=>r[0]));
+      const allowed=new Set(wordRows(book.topics.flatMap(t=>[...topicWordList(t),...(t.words||[])]),book).map(r=>r[0]));
       const updates=Object.create(null);
       for(const line of $('glossaryCorrections').value.split(/\r?\n/)){
         if(!line.trim())continue;
@@ -2816,7 +2872,7 @@
         }
         updates[pair[1].toLowerCase()]=pair[2];
       }
-      book.pronunciations=updates;book.updatedAt=Date.now();stateChanged();renderGlossary();
+      book.pronunciations=updates;book.updatedAt=Date.now();stateChanged();renderGlossary();renderTopicIpa(parseWords($('wordsInput').value).words);
       $('glossaryFeedback').textContent='Правки сохранены в книге.';
       if($('exportDialog').open)renderExport();
     }
@@ -2964,8 +3020,20 @@
         $('rebuildHint').hidden=false;stateChanged();renderStudio();
       }));
       $('editorExportButton').addEventListener('click',()=>openExport('board'));
-      $('glossaryButton').onclick=openGlossary;
-      $('editGlossary').onclick=openGlossary;
+      $('glossaryButton').onclick=()=>openGlossary();
+      $('retryTopicIpa').onclick=$('retryBookIpa').onclick=loadPronunciations;
+      $('copyTopicIpa').onclick=()=>copyIpa(wordRows(parseWords($('wordsInput').value).words,isBookEditor()?state.books[activeBookId]:null));
+      $('copyGlossary').onclick=async()=>{
+        const rows=visibleGlossaryRows(selectedGlossaryRows());
+        $('copyGlossaryStatus').textContent=await copyIpa(rows)?`Скопировано: ${rows.length}`:'Не удалось скопировать. Выделите текст списка вручную.';
+      };
+      for(const id of ['selectAllGlossary','clearGlossary']){
+        $(id).onclick=()=>{
+          $('glossaryTopics').querySelectorAll('input').forEach(box=>box.checked=id==='selectAllGlossary');
+          renderGlossary();
+        };
+      }
+      $('editGlossary').onclick=()=>openGlossary();
       $('closeGlossary').onclick=()=>$('glossaryDialog').close();
       $('glossarySearch').oninput=renderGlossary;
       $('onlyMissing').onchange=renderGlossary;
