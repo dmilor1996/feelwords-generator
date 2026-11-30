@@ -142,7 +142,7 @@
           <!-- Блок быстрых действий книги -->
           <div class="book-actions-grid gap-small">
             <button id="generateAllBookGridsBtn" class="primary" type="button">Создать недостающие сетки</button>
-            <button id="regenerateBookButton" type="button">Пересоздать все…</button><button id="bookExportButton" class="primary" type="button">Экспорт книги ↗</button><button hidden id="openBatchTypoModalBtn" class="primary" type="button"> Вся книга: SVG / 300 DPI (ZIP)</button>
+            <button id="regenerateBookButton" type="button">Пересоздать все…</button><button id="glossaryButton" type="button">Словарь книги</button><button id="bookExportButton" class="primary" type="button">Экспорт книги ↗</button><button hidden id="openBatchTypoModalBtn" class="primary" type="button"> Вся книга: SVG / 300 DPI (ZIP)</button>
             <button hidden id="printFullBookBtn" class="success" type="button"> Печать книги (PDF)</button>
             <button hidden id="exportBookXlsxBtn" type="button"> Экспорт в XLSX</button>
             <button hidden id="exportBookJsonBtn" type="button"> Экспорт в JSON</button>
@@ -343,12 +343,25 @@
       <div class="stack export-options">
         <label for="exportFormat">Формат</label><select id="exportFormat"><option value="pdf">Печать / PDF · A4</option><option value="svg">SVG · вектор</option><option value="png">PNG · 300 DPI</option><option value="xlsx">Excel · XLSX</option><option value="tsv">Буфер обмена · Excel</option><option value="raw">Буфер обмена · 225 букв</option><option value="json">JSON · исходник</option></select>
         <label for="exportSheets">Страницы</label><select id="exportSheets"><option value="both">Задания и ответы</option><option value="puzzle">Только задания</option><option value="answers">Только ответы</option></select>
+        <div id="glossaryOption" hidden><label><input id="includeGlossary" type="checkbox" checked> Словарь в конце книги</label>
+        <p id="glossarySummary" class="small-text" role="status"></p><button id="previewGlossary" type="button">К словарю</button> <button id="editGlossary" type="button">Проверить слова</button></div>
         <div id="exportQuality" class="notice" role="status"></div><p id="exportDescription" class="muted small-text"></p><button id="performExportButton" class="primary">Печать / PDF</button><div id="exportStatus" class="muted small-text" role="status"></div>
       </div>
       <div class="preview-column"><div class="row between wrap"><span class="eyebrow">ПРЕДПРОСМОТР</span><div class="row"><button id="previewPrev" class="small" aria-label="Предыдущая страница">←</button><span id="previewPageCount" class="small-text"></span><button id="previewNext" class="small" aria-label="Следующая страница">→</button></div></div><iframe id="printPreview" title="Предпросмотр страницы экспорта" sandbox=""></iframe></div>
     </div>
   </dialog>
 
+  <dialog id="glossaryDialog" aria-labelledby="glossaryHeading">
+    <div class="row between"><h2 id="glossaryHeading">Словарь книги</h2><button id="closeGlossary" aria-label="Закрыть словарь">×</button></div>
+    <p>Английские слова · американское произношение (IPA)</p>
+    <label for="glossarySearch">Найти слово</label><input id="glossarySearch" type="search">
+    <label><input id="onlyMissing" type="checkbox"> Только без транскрипции</label>
+    <p id="glossaryCount" role="status"></p><div id="glossaryList"></div>
+    <details><summary>Свои транскрипции</summary>
+    <label for="glossaryCorrections">По одному слову на строку, например apple /ˈæpəl/. Можно вставить список целиком.</label>
+    <textarea id="glossaryCorrections" rows="5"></textarea><button id="saveGlossary">Сохранить правки</button>
+    <p id="glossaryFeedback" role="status"></p></details>
+  </dialog>
   <dialog id="typoModal">
     <h2>Типография: Вектор и 300 DPI</h2>
     <p class="muted small-text">Экспорт для профессиональной вёрстки и полиграфии (InDesign, Illustrator, KDP, типографии).</p>

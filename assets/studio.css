@@ -31,3 +31,8 @@ main{padding:25px 32px 70px}.stack{gap:16px}.card{background:var(--panel);border
 .letter-grid .answer-routes{position:absolute;inset:0;display:block;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:3}
 .chip.route-chip{border-left:3px solid var(--route-color,#52673b)}
 .chip.route-chip.active{background:#eaf0e3;border-color:#b9c8aa;border-left-color:var(--route-color,#52673b)}
+
+#glossaryDialog{width:min(36rem,94vw)}
+#glossaryList{max-height:36vh;overflow:auto;margin:1rem 0}
+#glossaryList p{display:grid;grid-template-columns:1fr 1.4fr;gap:1em;margin:0;padding:.4em;border-bottom:1px solid #ddd}
+#glossaryDialog details textarea{width:100%;margin:.5em 0}

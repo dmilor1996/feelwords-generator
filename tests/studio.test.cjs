@@ -30,7 +30,8 @@ function launch(){
       initialize:()=>{bindEvents();bindStudioEvents();Reverse.init();renderConstructor(true);renderBooks();renderTopics();}
     };
   `);
-  const context={window,document,StudioCore,StudioPrint,crypto:webcrypto,console,navigator:{},performance:{now:()=>Date.now()},setTimeout:(fn,ms)=>setTimeout(fn,Math.min(ms,10)),clearTimeout,setInterval:()=>0,Uint8Array,TextEncoder,TextDecoder,Blob,URL};
+  const fetch=async()=>({ok:true,text:async()=>"apple\t/ˈæpəl/\nzebra\t/ˈzibɹə/"});
+  const context={window,document,fetch,StudioCore,StudioPrint,crypto:webcrypto,console,navigator:{},performance:{now:()=>Date.now()},setTimeout:(fn,ms)=>setTimeout(fn,Math.min(ms,10)),clearTimeout,setInterval:()=>0,Uint8Array,TextEncoder,TextDecoder,Blob,URL};
   vm.runInNewContext(app,context);
   const api=window.__studio;api.initialize();
   return {api,window,document,navigator:context.navigator,$:id=>document.getElementById(id)};
@@ -313,4 +314,21 @@ test('reopened export preview still switches PDF pages and SVG formats',()=>{
   api.openExport();
   assert.notStrictEqual($('printPreview'),preview);
   assert.match($('printPreview').srcdoc,/<svg/);
+});
+test('book glossary deduplicates, sorts, prints last and preserves manual IPA on restore',async()=>{
+  const {api,$}=launch();
+  const b=book(api);b.topics[0].words=['ZEBRA','Apple'];b.topics[1].words=['APPLE','OOV'];
+  api.attachBook(b);api.openTopicInConstructor(b.id,0);
+  const original=JSON.stringify(b.topics);
+  api.openExport('book');await new Promise(resolve=>setTimeout(resolve,10));
+  $('editGlossary').click();
+  assert.match($('glossaryCount').textContent,/Слов: 3 · без транскрипции: 1/);
+  $('glossaryCorrections').value='oov /u/';$('saveGlossary').click();
+  assert.equal(api.validateState(api.state()).books[b.id].pronunciations.oov,'/u/');
+  $('closeGlossary').click();$('previewGlossary').click();
+  const html=$('printPreview').srcdoc;
+  assert.ok(html.indexOf('<b>apple')<html.indexOf('<b>oov'));
+  assert.ok(html.indexOf('<b>oov')<html.indexOf('<b>zebra'));
+  assert.match(html,/ˈæpəl/);assert.match(html,/\/u\//);
+  assert.equal(JSON.stringify(b.topics),original);
 });

@@ -862,6 +862,7 @@
           id: String(book.id || id),
           title: String(book.title || "Сборник филвордов").slice(0, 120),
           author: String(book.author || "WordVault").slice(0, 100),
+          ...(book.pronunciations && typeof book.pronunciations === 'object' ? {pronunciations:Object.fromEntries(Object.entries(book.pronunciations).filter(([w,v])=>/^[а-яёa-z]+$/iu.test(w) && typeof v==='string' && v.length<=120))} : {}),
           settings: cleanSettings(book.settings),
           topics: (book.topics || []).map(t => ({
             id: String(t.id || uid()),
@@ -2768,6 +2769,57 @@
       if(workspace)workspace.dataset.mobilePanel=panel;
       document.querySelectorAll('[data-panel]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.panel===panel)));
     }
+    let pronunciations=null, pronunciationLoad=null, glossaryError=false;
+    function loadPronunciations(){
+      if(pronunciations || pronunciationLoad)return;
+      glossaryError=false;
+      pronunciationLoad=fetch('assets/pronunciation/en_US.txt').then(async response=>{
+        if(!response.ok)throw Error();
+        const lines=(await response.text()).trim().split(/\r?\n/);
+        const entries=new Map(lines.map(line=>line.split('\t')));
+        if(!entries.get('apple'))throw Error();
+        pronunciations=entries;
+      }).catch(()=>{glossaryError=true;}).finally(()=>{
+        pronunciationLoad=null;
+        if($('glossaryDialog').open)renderGlossary();
+        if($('exportDialog').open)renderExport();
+      });
+    }
+    function glossaryRows(book){
+      const words=new Set((book?.topics||[]).flatMap(t=>(t.words||[]).map(w=>String(w).trim().toLowerCase()).filter(Boolean)));
+      return [...words].sort((a,b)=>a.localeCompare(b,'en')).map(w=>[w,
+        (Object.hasOwn(book.pronunciations||{},w)?book.pronunciations[w]:null)||pronunciations?.get(w)||'']);
+    }
+    function renderGlossary(){
+      const rows=glossaryRows(state.books[activeBookId]);
+      const search=$('glossarySearch').value.trim().toLowerCase();
+      const shown=rows.filter(([w,v])=>w.includes(search)&&(!$('onlyMissing').checked||!v));
+      $('glossaryCount').textContent=glossaryError?'Не удалось загрузить базу IPA. Откройте словарь ещё раз.':!pronunciations?'Загрузка базы IPA…':`Слов: ${rows.length} · без транскрипции: ${rows.filter(r=>!r[1]).length} · показано: ${shown.length}`;
+      $('glossaryList').innerHTML=shown.map(([w,v])=>`<p><b>${StudioPrint.esc(w)}</b><span>${StudioPrint.esc(v||'—')}</span></p>`).join('');
+    }
+    function openGlossary(){
+      const book=state.books[activeBookId];if(!book)return;
+      $('glossarySearch').value='';$('onlyMissing').checked=false;
+      $('glossaryCorrections').value=Object.entries(book.pronunciations||{}).map(([w,v])=>w+' '+v).join('\n');
+      $('glossaryFeedback').textContent='';
+      $('glossaryDialog').showModal();loadPronunciations();renderGlossary();
+    }
+    function savePronunciations(){
+      const book=state.books[activeBookId];if(!book)return;
+      const allowed=new Set(glossaryRows(book).map(r=>r[0]));
+      const updates=Object.create(null);
+      for(const line of $('glossaryCorrections').value.split(/\r?\n/)){
+        if(!line.trim())continue;
+        const pair=line.trim().match(/^(\S+)\s+(\/.+\/)$/u);
+        if(!pair||pair[2].length>120||(!allowed.has(pair[1].toLowerCase())&&!Object.hasOwn(book.pronunciations||{},pair[1].toLowerCase()))){
+          $('glossaryFeedback').textContent='Проверьте слово и запись в косых чертах: '+line;return;
+        }
+        updates[pair[1].toLowerCase()]=pair[2];
+      }
+      book.pronunciations=updates;book.updatedAt=Date.now();stateChanged();renderGlossary();
+      $('glossaryFeedback').textContent='Правки сохранены в книге.';
+      if($('exportDialog').open)renderExport();
+    }
     function exportData() {
       if(exportScope==='book'){
         const book=state.books[activeBookId];
@@ -2778,6 +2830,7 @@
     }
     function openExport(scope='board') {
       exportScope=scope;exportPage=0;
+      $('includeGlossary').checked=scope==='book'&&Boolean(state.books[activeBookId]?.topics.some(t=>t.words?.some(w=>/^[a-z]+$/i.test(w))));
       const format=$('exportFormat');
       for(const option of format.options) option.disabled=scope==='book'&&['tsv','raw'].includes(option.value);
       if(scope==='book'&&['tsv','raw'].includes(format.value))format.value='pdf';
@@ -2800,12 +2853,21 @@
     }
     function renderExport() {
       const data=exportData(),format=$('exportFormat').value,sheets=$('exportSheets').value;
+      const showGlossary=data.book&&format==='pdf';
+      $('glossaryOption').hidden=!showGlossary;
+      if(showGlossary&&$('includeGlossary').checked){
+        if(!glossaryError)loadPronunciations();
+        data.glossary=glossaryRows(state.books[activeBookId]);
+      }
+      const missing=data.glossary?.filter(r=>!r[1]).length||0;
+      $('glossarySummary').textContent=!data.glossary?'':glossaryError?'Не удалось загрузить базу IPA. Откройте «Проверить слова» для повтора.':!pronunciations?'Загрузка базы IPA…':`Слов: ${data.glossary.length}. Без транскрипции: ${missing}.${missing?' Заполните пропуски перед печатью.':''}`;
+      $('previewGlossary').disabled=!data.glossary?.length;
       const checks=data.boards.map(boardQuality);
       const errors=checks.filter(q=>!q.ready).length;
       const warnings=checks.reduce((n,q)=>n+q.issues.filter(x=>x.level==='warn').length,0);
       $('exportTitle').textContent=data.book?`Экспорт · ${data.title}`:'Экспорт темы';
       $('exportQuality').textContent=!data.boards.length?'В книге пока нет тем.':errors?`${errors} из ${data.boards.length} сеток требуют исправлений. Вернитесь к проверке качества. Исходник JSON можно сохранить в любом состоянии.`:warnings?`Сетки готовы. Замечаний: ${warnings}. Проверьте их в редакторе перед печатью.`:'Проверка пройдена. Все слова и ответы на месте.';
-      $('performExportButton').disabled=exporting||((errors>0||!data.boards.length)&&format!=='json');
+      $('performExportButton').disabled=exporting||Boolean(data.glossary&&(!pronunciations||missing))||((errors>0||!data.boards.length)&&format!=='json');
       const labels={pdf:'Печать / PDF',svg:data.book||sheets==='both'?'Скачать SVG · ZIP':'Скачать SVG',png:data.book||sheets==='both'?'Скачать PNG · ZIP':'Скачать PNG',xlsx:'Скачать XLSX',tsv:'Копировать для Excel',raw:'Копировать 225 букв',json:'Скачать JSON'};
       $('performExportButton').textContent=labels[format];
       $('exportSheets').disabled=['xlsx','tsv','raw','json'].includes(format);
@@ -2842,6 +2904,10 @@
       if(exporting)return;
       const data=exportData(),format=$('exportFormat').value,sheets=$('exportSheets').value;
       if(format!=='json'&&(!data.boards.length||data.boards.some(b=>!boardQuality(b).ready))){renderExport();return;}
+      if(format==='pdf'&&data.book&&$('includeGlossary').checked){
+        data.glossary=glossaryRows(state.books[activeBookId]);
+        if(!pronunciations||data.glossary.some(row=>!row[1])){renderExport();return;}
+      }
       exporting=true;$('performExportButton').disabled=true;$('exportStatus').textContent='Подготовка…';
       try{
         if(format==='pdf')printDocument(data,sheets);
@@ -2898,6 +2964,17 @@
         $('rebuildHint').hidden=false;stateChanged();renderStudio();
       }));
       $('editorExportButton').addEventListener('click',()=>openExport('board'));
+      $('glossaryButton').onclick=openGlossary;
+      $('editGlossary').onclick=openGlossary;
+      $('closeGlossary').onclick=()=>$('glossaryDialog').close();
+      $('glossarySearch').oninput=renderGlossary;
+      $('onlyMissing').onchange=renderGlossary;
+      $('saveGlossary').onclick=savePronunciations;
+      $('includeGlossary').onchange=()=>{exportPage=0;renderExport();};
+      $('previewGlossary').onclick=()=>{
+        exportPage=exportPages.findIndex(page=>page.includes('class="glossary"'));
+        renderExport();
+      };
       $('bookExportButton').addEventListener('click',()=>openExport('book'));
       $('closeExportButton').addEventListener('click',()=>$('exportDialog').close());
       ['exportFormat','exportSheets'].forEach(id=>$(id).addEventListener('change',()=>{exportPage=0;renderExport();}));
