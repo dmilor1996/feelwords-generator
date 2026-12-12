@@ -91,8 +91,8 @@
       const el = document.createElement("div");
       el.className = "toast";
       el.textContent = message;
-      $("toasts").append(el);
-      setTimeout(() => el.remove(), 4500);
+      $("toasts").replaceChildren(el);
+      setTimeout(() => el.remove(), 3000);
     }
 
     function node(tag, className, text) {
@@ -187,19 +187,22 @@
         if (/^#{1,4}\s+/.test(trimmed)) {
           isHeader = true;
           extTitle = trimmed.replace(/^#{1,4}\s+/, "");
-        } else if (/^(?:тема\s*\d*[:.]?|\d+[\s.)\-]+)/i.test(trimmed)) {
+        } else if (/^(?:тема(?=\s|\d|[:.]|$)\s*\d*[:.]?|\d+[\s.)\-]+)/i.test(trimmed)) {
           if (trimmed.includes(":") && !trimmed.endsWith(":")) {
             const colonIdx = trimmed.indexOf(":");
-            const before = trimmed.slice(0, colonIdx).replace(/^(?:тема\s*\d*[:.]?|\d+[\s.)\-]+)/i, "").trim();
+            const before = trimmed.slice(0, colonIdx).replace(/^(?:тема(?=\s|\d|[:.]|$)\s*\d*[:.]?|\d+[\s.)\-]+)/i, "").trim();
             const after = trimmed.slice(colonIdx + 1).trim();
             isHeader = true;
             extTitle = before || trimmed.slice(0, colonIdx).trim();
             inlineWords = after;
           } else {
             isHeader = true;
-            extTitle = trimmed.replace(/^(?:тема\s*\d*[:.]?|\d+[\s.)\-]+)/i, "").replace(/[:.]+$/, "").trim();
+            extTitle = trimmed.replace(/^(?:тема(?=\s|\d|[:.]|$)\s*\d*[:.]?|\d+[\s.)\-]+)/i, "").replace(/[:.]+$/, "").trim();
             if (!extTitle) extTitle = trimmed;
           }
+        } else if (trimmed.endsWith(":") && trimmed.length > 1) {
+          isHeader = true;
+          extTitle = trimmed.slice(0,-1).trim();
         } else if ((trimmed.includes(":") || trimmed.includes("\t")) && !trimmed.endsWith(":")) {
           const sep = trimmed.includes(":") ? ":" : "\t";
           const parts = trimmed.split(sep);
@@ -218,7 +221,7 @@
         }
 
         if (isHeader) {
-          if (curWordsLines.length > 0) flush();
+          if (curTitle || curWordsLines.length > 0) flush();
           curTitle = extTitle;
           if (inlineWords) curWordsLines.push(inlineWords);
         } else {
@@ -237,7 +240,9 @@
       const warnings = [];
 
       rawBlocks.forEach((block, idx) => {
-        const name = block.title || `Тема ${idx + 1}`;
+        const name = (block.title || `Тема ${idx + 1}`).slice(0,120);
+        if (block.rejected.length) warnings.push(`«${name}» — пропущено: ${block.rejected.slice(0,3).join(", ")}`);
+        if (block.duplicates) warnings.push(`«${name}» — повторов: ${block.duplicates}`);
         const words = block.words;
 
         if (!words.length) {
@@ -260,7 +265,7 @@
           for (let s = 0; s < words.length; s += chunkSize) {
             const chunk = words.slice(s, s + chunkSize);
             processed.push({
-              name: `${name} (Часть ${partNum})`,
+              name: `${name.slice(0,106)} (Часть ${partNum})`,
               words: chunk,
               raw: chunk.join(", "),
               rejected: partNum === 1 ? block.rejected : [],
@@ -457,9 +462,7 @@
       }
     };
 
-    ["pointerdown", "touchstart", "click", "keydown"].forEach(evt => {
-      window.addEventListener(evt, () => Sound.unlock(), { once: true, passive: true });
-    });
+
 
     let wakeLockSentinel = null;
     async function updateWakeLock(enable) {
@@ -503,6 +506,8 @@
       }
       bookEditorBoard = null;
       activeBookTopicIndex = null;
+      topicFind = false;
+      focusedWord = null;
       $("generateButton").disabled = false;
       $("generationStatus").textContent = "";
       updateBookContextBanner();
@@ -519,7 +524,6 @@
 
     let showAnswers = false;
     let focusedWord = null;
-    let textModified = false;
     let savedAt = 0;
 
     function cleanSettings(value = {}) {
@@ -563,9 +567,11 @@
     function findOccurrences(grid, word, mismatchLimit = 0, limit = 1000) {
       const found = [];
       const seen = new Set();
+      if (!grid?.length || !word) return found;
 
       for (let r = 0; r < SIZE; r++) {
         for (let c = 0; c < SIZE; c++) {
+          if (!mismatchLimit && grid[r * SIZE + c] !== word[0]) continue;
           for (const [dr, dc] of ALL_DIRS) {
             const endR = r + dr * (word.length - 1);
             const endC = c + dc * (word.length - 1);
@@ -869,7 +875,7 @@
             id: String(t.id || uid()),
             ...TopicDictionary.cleanNotes(t.wordNotes),
             name: String(t.name || "Тема").slice(0, 120),
-            raw: typeof t.raw === "string" ? t.raw.slice(0, 30000) : "",
+            raw: typeof t.raw === "string" ? t.raw.slice(0, 30000) : (t.words || []).join(", "),
             words: Array.isArray(t.words) ? [...t.words] : parseWords(t.raw || "").words,
             grid: Array.isArray(t.grid) && t.grid.length === CELLS ? [...t.grid] : null,
             placements: Array.isArray(t.placements) ? clone(t.placements) : [],
@@ -915,12 +921,11 @@
     }
 
     async function persistState() {
-      const snapshot = clone(state);
-      const ok = await DB.put("wv_firebase_local_v1", {state: snapshot, base: Sync.base, ack: Sync.ack, owner: Sync.owner});
+      const ok = await DB.put("wv_firebase_local_v1", {state, base: Sync.base, ack: Sync.ack, owner: Sync.owner});
       if (ok) {
         savedAt = Date.now();
         $("storageStatus").textContent =
-          `Сохранено на устройстве · ` + new Date(savedAt).toLocaleTimeString();
+          `Сохранено на устройстве · ` + new Date(savedAt).toLocaleTimeString("ru-RU");
       } else {
         $("storageStatus").textContent =
           "Не удалось записать локальную базу. Сохраните резервную копию JSON.";
@@ -932,8 +937,11 @@
     function stateChanged() {
       persistState();
       Sync.queuePush();
-      renderTopics();
-      renderBooks();
+      // Refresh counters instantly, but only rebuild a visible catalogue.
+      $("topicCount").textContent = liveTopics().length;
+      $("navBooksCount").textContent = Object.keys(state.books).length;
+      if (activeTab === "topics") renderTopics();
+      if (activeTab === "books" && !$("booksListView").hidden) renderBooks();
       updateGameNewBoard();
     }
 
@@ -957,7 +965,6 @@
         state.board = next;
       }
       focusedWord = null;
-      textModified = false;
       $("rebuildHint").hidden = true;
       renderConstructor(true);
       stateChanged();
@@ -1210,6 +1217,13 @@
       },
       apply(remote) {
         state = validateState(remote.state);
+        // Discard stale UI references before displaying a different snapshot.
+        for (const id of ["senseDialog","glossaryDialog","exportDialog","moveDialog","bookModal","batchImportModal"]) {
+          if ($(id).open) $(id).close();
+        }
+        generationRequest++;
+        $("generateButton").disabled=false;
+        $("generationStatus").textContent="";
         observe(state.board);
         this.base = remote.revision;
         this.ack = stable(state);
@@ -1217,7 +1231,8 @@
         leaveBookEditor();
         activeBookId = null;
         pauseGameClock(); game = state.game ? clone(state.game) : null;
-        renderConstructor(true); updateInputWarnings(); renderTopics(); renderBooks();
+        renderConstructor(true); renderTopics(); renderBooks();
+        setMobilePanel(state.board.value.placements.length?'grid':'words');
         $('bookDetailView').hidden = true; $('booksListView').hidden = false;
         updateBookContextBanner(); updateGameNewBoard();
         if (activeTab === 'play') { if (game) { renderGame(); refreshGameClock(); } else switchTab('constructor'); }
@@ -1269,8 +1284,10 @@
             this.uncertainAck = false;
           }
           if (this.dirty()) {
-            state = validateState(state);
-            const sent = stable(state);
+            // Preserve object identity for open editors and running batch jobs.
+            const validated = validateState(state);
+            const sent = stable(validated);
+            if (stable(state) !== sent) state = validated;
             const result = await this.request('PUT', {base: this.base, state: JSON.parse(sent)});
             if (result.status === 409) { this.showConflict(result.data); return; }
             this.base = result.data.revision;
@@ -1282,7 +1299,8 @@
           this.update(this.dirty() ? 'Есть изменения · сохраняем…' : 'Облако: сохранено ', 'online');
         } catch (error) {
           this.connected = false;
-          this.update(navigator.onLine ? 'Не синхронизировано · повторим' : 'Офлайн · локальная копия', 'offline');
+          if (Cloud.auth && !Cloud.auth.currentUser && navigator.onLine) this.update('Войти для синхронизации', 'offline');
+          else this.update(navigator.onLine ? 'Не синхронизировано · повторим' : 'Офлайн · локальная копия', 'offline');
           $('syncError').textContent = Cloud.errorText(error);
         } finally {
           this.busy = false;
@@ -1311,7 +1329,7 @@
     function updateInputWarnings() {
       const parsed = parseWords($("wordsInput").value);
       renderTopicIpa(parsed.words);
-      $("wordCount").textContent = `${parsed.words.length} слов`;
+      $("wordCount").textContent = "Слов: " + parsed.words.length;
 
       const warnings = [];
       if (parsed.rejected.length) {
@@ -1325,8 +1343,7 @@
 
       const currentWords = currentBoardEntity().value.words;
       const isWordsChanged = stable(parsed.words) !== stable(currentWords);
-      textModified = isWordsChanged;
-      $("rebuildHint").hidden = !isWordsChanged;
+      $("rebuildHint").hidden = !isWordsChanged || !currentBoardEntity().value.placements.length;
     }
 
     function autoSaveMetaOnly() {
@@ -1364,6 +1381,12 @@
         return;
       }
 
+      if (!allowedDirections(settings).length) {
+        setMobilePanel("settings");
+        $("dirH").focus();
+        toast("Включите хотя бы одно направление.");
+        return;
+      }
       const request = ++generationRequest;
       const session = editorSession;
       $("generateButton").disabled = true;
@@ -1513,10 +1536,9 @@
       });
 
       $("boardStats").textContent =
-        `${board.placements.length} слов · ${occupied.size} букв · ${Math.round(occupied.size / CELLS * 100)}% занято`;
+        `Слов: ${board.placements.length} · занято клеток: ${occupied.size} из ${CELLS} (${Math.round(occupied.size / CELLS * 100)}%)`;
       $("placedSummary").textContent = `${board.placements.length} из ${board.words.length}`;
       $("saveTopicButton").textContent = isBookEditor() ? "Копию в библиотеку" : "В библиотеку";
-      $("revealButton").textContent = showAnswers ? " Подсветка: вкл" : "Подсветка: выкл";
 
       const chips = $("constructorWords");
       chips.replaceChildren();
@@ -1547,7 +1569,7 @@
     function renderBooks() {
       const books = Object.values(state.books || {});
       $("draftProjectTitle").textContent = state.board.value.name;
-      $("draftProjectSummary").textContent = `${state.board.value.words.length} слов · независимый черновик`;
+      $("draftProjectSummary").textContent = "Слов: " + topicWordList(state.board.value).length + " · независимый черновик";
       $("navBooksCount").textContent = books.length;
 
       const container = $("booksGrid");
@@ -1562,9 +1584,9 @@
 
         const totalTopics = book.topics.length;
         const generated = book.topics.filter(t => boardQuality({...t,grid:t.grid||[],settings:t.settings||book.settings}).ready).length;
-        const totalWords = book.topics.reduce((acc, t) => acc + (t.words?.length || 0), 0);
+        const totalWords = book.topics.reduce((acc, t) => acc + topicWordList(t).length, 0);
 
-        card.append(node("div", "badge", `${totalTopics} тем · ${totalWords} слов · готово: ${generated}/${totalTopics}`));
+        card.append(node("div", "badge", `Тем: ${totalTopics} · слов: ${totalWords} · готово: ${generated}/${totalTopics}`));
 
         const actions = node("div", "actions");
         actions.append(action(" Открыть книгу", () => openBook(book.id), "primary small"));
@@ -1586,83 +1608,183 @@
       }
     }
 
-    function openBook(bookId) {
-      activeBookId = bookId;
-      const book = state.books[bookId];
-      if (!book) return;
+    let detailBookId = null;
+    let moveTarget = null;
+    let dragTarget = null;
 
+    function resetTopicFilters() {
+      $("bookSearch").value = "";
+      $("bookFilter").value = "all";
+    }
+
+    function openBook(bookId, returnIndex = -1) {
+      if (!state.books[bookId]) return;
+      activeBookId = bookId;
+      if (detailBookId !== bookId) {
+        resetTopicFilters();
+        $("fastTopicWords").value = "";
+        $("fastTopicName").value = "";
+        $("fastTopicHint").hidden = true;
+        detailBookId = bookId;
+      }
       $("booksListView").hidden = true;
       $("bookDetailView").hidden = false;
       renderBookDetail();
+      if (returnIndex >= 0) revealTopic(returnIndex);
+      else window.scrollTo?.(0, 0);
+    }
+
+    function revealTopic(index) {
+      const row = $("bookTopicsTableBody").children[index];
+      if (!row) return;
+      if (row.hidden) {
+        resetTopicFilters();
+        filterBookTopics();
+      }
+      row.scrollIntoView?.({block:"center"});
+      row.querySelector("button.primary")?.focus?.({preventScroll:true});
+    }
+
+    function moveTopic(target, index) {
+      const book = state.books[activeBookId];
+      if (!book || target?.bookId !== book.id || !Number.isInteger(index) ||
+          index < 0 || index >= book.topics.length) return;
+      const from = book.topics.findIndex(t=>t.id===target.topicId);
+      if (from < 0 || from === index) return;
+      const [topic] = book.topics.splice(from, 1);
+      book.topics.splice(index, 0, topic);
+      book.updatedAt = Date.now();
+      stateChanged();
+      renderBookDetail();
+      revealTopic(index);
+      toast(`«${topic.name}» теперь на позиции ${index+1}.`);
+    }
+
+    function orderControl(book, topic, idx, row) {
+      const target = {bookId:book.id, topicId:topic.id};
+      const button = action(String(idx+1), () => {
+        moveTarget = target;
+        $("moveTopicName").textContent = topic.name;
+        $("movePosition").max = book.topics.length;
+        $("movePosition").value = idx+1;
+        $("moveLabel").textContent = "Новый номер от 1 до " + book.topics.length;
+        $("moveDialog").showModal();
+        $("movePosition").select?.();
+      }, "order-button small");
+      button.disabled = book.topics.length < 2;
+      button.title = "Изменить номер темы";
+      button.setAttribute("aria-label",`Тема ${idx+1}. Переместить «${topic.name}»`);
+      button.draggable = !button.disabled;
+      button.ondragstart = event => {
+        dragTarget = target;
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", topic.name);
+      };
+      button.ondragend = () => {
+        dragTarget = null;
+        document.querySelectorAll(".drop-target").forEach(r=>r.classList.remove("drop-target"));
+      };
+      row.ondragover = event => {
+        if (!dragTarget) return;
+        event.preventDefault();
+        row.classList.add("drop-target");
+      };
+      row.ondragleave = event => {
+        if (!row.contains(event.relatedTarget)) row.classList.remove("drop-target");
+      };
+      row.ondrop = event => {
+        if (!dragTarget) return;
+        event.preventDefault();
+        row.classList.remove("drop-target");
+        moveTopic(dragTarget, idx);
+        dragTarget = null;
+      };
+      return button;
+    }
+
+    function filterBookTopics() {
+      const query = normalize($("bookSearch").value.trim());
+      const filter = $("bookFilter").value;
+      const rows = $("bookTopicsTableBody").children;
+      let count = 0;
+      for (const row of rows) {
+        const matches = filter === "all" || row.dataset.status === filter ||
+          (filter === "ready" && row.dataset.status === "warnings");
+        row.hidden = !matches || !row.dataset.search.includes(query);
+        if (!row.hidden) count++;
+      }
+      const filtered = Boolean(query || filter !== "all");
+      $("bookListStatus").hidden = !filtered && rows.length > 0;
+      $("resetBookSearch").hidden = !filtered;
+      $("bookResults").textContent = !rows.length ? "Добавьте первую тему выше." :
+        count ? `Показано ${count} из ${rows.length}. Экспорт включает всю книгу.` : "Подходящих тем нет.";
     }
 
     function renderBookDetail() {
       const book = state.books[activeBookId];
       if (!book) return;
-
-      $("currentBookTitle").textContent = book.title;
-      $("bookTopicsCount").textContent = book.topics.length;
-
       const total = book.topics.length;
-      const ready = book.topics.filter(t => boardQuality({...t,grid:t.grid||[],settings:t.settings||book.settings}).ready).length;
-      const pct = total === 0 ? 0 : Math.round((ready / total) * 100);
-
-      $("currentBookProgressBadge").textContent = `${ready} / ${total} сеток готово (${pct}%)`;
-      $("bookProgressBar").style.width = pct + "%";
-
+      $("currentBookTitle").textContent = book.title;
+      $("bookTopicsCount").textContent = total;
+      $("topicFilters").hidden = !total;
+      $("orderHint").hidden = total < 2;
+      $("regenerateBookButton").disabled = !total;
+      $("generateAllBookGridsBtn").disabled = !book.topics.some(StudioCore.needsGeneration);
+      $("glossaryButton").disabled = !total;
       const tbody = $("bookTopicsTableBody");
       tbody.replaceChildren();
-
+      let ready = 0;
       book.topics.forEach((topic, idx) => {
         const tr = document.createElement("tr");
-
-        const tdNum = node("td", "mono muted col-num", idx + 1);
+        const words = topicWordList(topic);
+        const missing = StudioCore.needsGeneration(topic);
+        const quality = missing ? null : boardQuality({...topic,settings:topic.settings||book.settings});
+        if (quality?.ready) ready++;
+        tr.dataset.search = normalize([topic.name,...words].join(" "));
+        tr.dataset.status = missing ? "missing" : !quality.ready ? "errors" :
+          quality.issues.length ? "warnings" : "ready";
+        const tdNum = node("td", "col-num");
+        tdNum.append(orderControl(book,topic,idx,tr));
         const tdName = node("td", "col-name", topic.name);
-        const tdWords = node("td", "small-text muted col-words", topic.words.slice(0, 10).join(", ") + (topic.words.length > 10 ? "…" : ""));
-
-        const placedCount = topic.placements?.length || 0;
-        const totalCount = topic.words.length;
-        const isReady = !StudioCore.needsGeneration(topic);
-        const quality = boardQuality({...topic,grid:topic.grid||[],settings:topic.settings||book.settings});
-
+        const tdWords = node("td", "small-text muted col-words", words.slice(0,10).join(", ") + (words.length>10?"…":""));
+        tdWords.title = words.join(", ");
         const tdStatus = node("td", "col-status");
-        if (isReady) {
-          const badgeClass = quality.ready ? "badge-green" : "badge-amber";
-          tdStatus.append(node("span", `badge ${badgeClass}`, quality.ready ? `${placedCount}/${totalCount}` : "Проверить"));
-        } else {
-          tdStatus.append(node("span", "badge", "Не создана"));
-        }
-
+        const issue = quality?.issues.find(i=>i.level==="error") || quality?.issues[0];
+        const label = missing ? "Без сетки" : !quality.ready ? "Исправить" :
+          issue ? "Замечания" : topic.placements.length + "/" + words.length;
+        const color = missing ? "" : !quality.ready ? "badge-red" : issue ? "badge-amber" : "badge-green";
+        const badge = node("span", "badge "+color, label);
+        if (issue) badge.title = issue.title + ". " + issue.detail;
+        tdStatus.append(badge);
         const tdActions = node("td", "col-actions");
-        const actionsDiv = node("div", "row", "");
-        actionsDiv.style.justifyContent = "flex-end";
-
-        actionsDiv.append(action("Словарь", () => openGlossary(topic.id), "small"));
-        actionsDiv.append(action(" Сетка", () => openTopicInConstructor(activeBookId, idx), "small primary"));
-
-        actionsDiv.append(action("", async () => {
-          const ok = await confirmModal(`Удалить тему «${topic.name}» из этой книги?`, "Удаление темы");
-          if (!ok) return;
-
-          const targetId = topic.id;
-          const targetIndex = book.topics.findIndex(t => t.id === targetId);
-          if (targetIndex !== -1) {
-            book.topics.splice(targetIndex, 1);
-            book.updatedAt = Date.now();
-            await persistState();
+        const actions = node("div", "row");
+        const edit = action("Сетка", () => openTopicInConstructor(book.id, idx), "small primary");
+        edit.title = missing && !topic.grid ? "Открыть тему и создать сетку" : "Открыть тему в конструкторе";
+        const remove = action("Удалить", async () => {
+          if (!await confirmModal(`Удалить тему «${topic.name}» из этой книги?`, "Удаление темы")) return;
+          const current = state.books[book.id];
+          const index = current?.topics.findIndex(t=>t.id===topic.id);
+          if (index >= 0 && current.id === activeBookId) {
+            current.topics.splice(index,1);
+            current.updatedAt = Date.now();
             stateChanged();
             renderBookDetail();
             toast(`Тема «${topic.name}» удалена.`);
           }
-        }, "small danger"));
-
-        tdActions.append(actionsDiv);
-        tr.append(tdNum, tdName, tdWords, tdStatus, tdActions);
+        }, "small danger");
+        remove.setAttribute("aria-label","Удалить тему «"+topic.name+"»");
+        actions.append(action("Словарь", () => openGlossary(topic.id), "small"),edit,remove);
+        tdActions.append(actions);
+        tr.append(tdNum,tdName,tdWords,tdStatus,tdActions);
         tbody.append(tr);
       });
+      const pct = total ? Math.round(ready/total*100) : 0;
+      $("currentBookProgressBadge").textContent = `Готово сеток: ${ready} из ${total} (${pct}%)`;
+      $("bookProgressBar").style.width = pct+"%";
+      filterBookTopics();
     }
 
-    function openTopicInConstructor(bookId, topicIndex) {
+    function openTopicInConstructor(bookId, topicIndex, {autoGenerate=true}={}) {
       const book = state.books[bookId];
       const topic = book?.topics[topicIndex];
       if (!topic) return;
@@ -1675,7 +1797,8 @@
       const board = {
         id: uid(),
         name: topic.name,
-        raw: topic.raw || topic.words.join(", "),
+        raw: topic.raw ?? topic.words.join(", "),
+        ...TopicDictionary.cleanNotes(topic.wordNotes),
         words: [...topic.words],
         settings: clone(topic.settings || book.settings),
         grid: topic.grid ? [...topic.grid] : Array(CELLS).fill("·"),
@@ -1693,19 +1816,19 @@
 
       // Only never-generated topics auto-generate. Clearing a grid should
       // leave it cleared until the user explicitly rebuilds it.
-      if (!topic.grid && board.words.length) {
+      const inputWords = topicWordList(topic);
+      setMobilePanel(!inputWords.length || (topic.grid && !board.placements.length) ? "words" : "grid");
+      if (autoGenerate && !topic.grid && inputWords.length) {
         const request = ++generationRequest;
         $("generateButton").disabled = true;
         $("generationStatus").textContent = "Генерация сетки темы…";
-        generateGrid(board.words, board.settings,
+        generateGrid(inputWords, board.settings,
           () => session !== editorSession || request !== generationRequest)
           .then(layout => {
             if (!layout || session !== editorSession || request !== generationRequest || !isBookEditor()) return;
-            board.grid = layout.grid;
-            board.placements = layout.placements;
-            commitBoard(board);
+            commitBoard({...board, words:inputWords, grid:layout.grid, placements:layout.placements});
             $("generationStatus").textContent =
-              `Готово: размещено ${board.placements.length} из ${board.words.length}.`;
+              `Готово: размещено ${layout.placements.length} из ${inputWords.length}.`;
           })
           .catch(err => {
             if (session !== editorSession || request !== generationRequest || !isBookEditor()) return;
@@ -1723,6 +1846,7 @@
       const book = state.books[activeBookId];
       if (!book) return;
 
+      if (book.topics.length >= MAX_TOPICS) { toast("В книге может быть до "+MAX_TOPICS+" тем."); return; }
       const name = $("fastTopicName").value.trim() || `Тема ${book.topics.length + 1}`;
       const rawWords = $("fastTopicWords").value.trim();
       const parsed = parseWords(rawWords);
@@ -1739,8 +1863,7 @@
         raw: rawWords,
         words: parsed.words,
         grid: null,
-        placements: [],
-        found: []
+        placements: []
       });
 
       book.updatedAt = Date.now();
@@ -1749,6 +1872,7 @@
 
       $("fastTopicName").value = "";
       $("fastTopicWords").value = "";
+      $("fastTopicHint").hidden = true;
       $("fastTopicName").focus();
       toast(`Тема «${name}» добавлена (#${book.topics.length}).`);
     }
@@ -1766,20 +1890,25 @@
       const validTopics = result.topics.filter(t => t.words.length > 0);
       const totalWords = validTopics.reduce((sum, t) => sum + t.words.length, 0);
 
-      $("batchCountBadge").textContent = `Распознано: ${totalTopics} тем`;
+      $("batchCountBadge").textContent = `Распознано тем: ${totalTopics}`;
       $("batchCountBadge").className = `badge ${validTopics.length > 0 ? "badge-green" : ""}`;
       $("batchWordsBadge").textContent = `Всего слов: ${totalWords}`;
 
       if (result.warnings.length > 0) {
         $("batchWarnBadge").hidden = false;
-        $("batchWarnBadge").textContent = `${result.warnings.length} предпр.`;
+        $("batchWarnBadge").textContent = "Замечаний: " + result.warnings.length;
       } else {
         $("batchWarnBadge").hidden = true;
       }
 
-      $("batchImportApply").disabled = validTopics.length === 0;
+      const overLimit = validTopics.length + (state.books[activeBookId]?.topics.length || 0) > MAX_TOPICS;
+      const notices = [...result.warnings];
+      if (overLimit) notices.unshift("Лимит книги — " + MAX_TOPICS + " тем.");
+      $("batchWarnings").hidden = !notices.length;
+      $("batchWarnings").textContent = notices.join("\n");
+      $("batchImportApply").disabled = validTopics.length === 0 || overLimit;
       $("batchImportApply").textContent = validTopics.length > 0
-        ? `Добавить ${validTopics.length} тем в книгу`
+        ? `Добавить в книгу (${validTopics.length})`
         : "Добавить темы в книгу";
 
       const container = $("batchPreviewList");
@@ -1819,20 +1948,22 @@
       const targets = book.topics.filter(t => replaceAll === true || StudioCore.needsGeneration(t));
       if (!targets.length) { toast("Все сетки уже созданы. Готовые варианты сохранены."); return; }
       batchCancelRequested = false;
-      const modal = $("batchGenModal"); modal.showModal();
+      const modal = $("batchGenModal");
+      $("batchGenProgressFill").style.width = "0%";
+      modal.showModal();
       let completed = 0;
       try {
         for (let i = 0; i < targets.length; i++) {
           if (batchCancelRequested || state.books[book.id] !== book) break;
           const topic = targets[i];
-          const raw = topic.raw || topic.words.join(", ");
+          const raw = topic.raw ?? topic.words.join(", ");
           const words = parseWords(raw).words;
           if (!words.length) continue;
           $("batchGenStatus").textContent = `${i + 1} / ${targets.length} · ${topic.name}`;
           const before = {...clone(topic),settings:clone(topic.settings||book.settings),grid:topic.grid||Array(CELLS).fill("·")};
           const layout = await generateGrid(words, topic.settings||book.settings, () => batchCancelRequested || state.books[book.id] !== book);
           if (!layout || batchCancelRequested || state.books[book.id] !== book) break;
-          if (!book.topics.includes(topic) || (topic.raw || topic.words.join(", ")) !== raw) continue;
+          if (!book.topics.includes(topic) || (topic.raw ?? topic.words.join(", ")) !== raw) continue;
           topic.words=words;topic.grid=[...layout.grid];topic.placements=clone(layout.placements);
           editorHistory.record(`book:${book.id}:${topic.id}`,before,{...clone(topic),settings:clone(topic.settings||book.settings)},"Генерация книги");
           persistHistory();
@@ -1840,14 +1971,13 @@
           $("batchGenProgressFill").style.width = Math.round((i+1)/targets.length*100)+"%";
           await sleep(0);
         }
+        toast(`${batchCancelRequested?"Остановлено":"Готово"}. Создано сеток: ${completed} из ${targets.length}.`);
       } catch(error) { toast(error.message); }
       finally {
         stateChanged();renderBookDetail();modal.close();
-        toast(`${batchCancelRequested?"Остановлено":"Готово"}: создано ${completed} сеток.`);
       }
     }
 
-    function printFullBook() { openExport('book'); }
 
     function escapeXml(str) {
       return String(str || "").replace(/[&<>"']/g, ch => ({
@@ -1869,10 +1999,14 @@
       const startX = 100;
       const wrapText = (text, limit) => {
         const lines=[];let line='';
-        for(const word of String(text).split(/\s+/)){if(line.length+word.length+1>limit&&line){lines.push(line);line='';}line+=(line?' ':'')+word;}
+        for(let word of String(text).split(/\s+/)){
+          if(line.length+word.length+1>limit && line) { lines.push(line); line=''; }
+          while(word.length>limit) { lines.push(word.slice(0,limit)); word=word.slice(limit); }
+          line+=(line?' ':'')+word;
+        }
         if(line)lines.push(line);return lines;
       };
-      const titleLines=wrapText((board.name||"Филворд")+(isAnswerSheet?" — Ответы":""),42);
+      const titleLines=wrapText((board.name||"Филворд")+(isAnswerSheet?" — Ответы":""),32);
       const ruleLines=wrapText(isAnswerSheet?"Расположение и координаты слов в сетке":StudioPrint.rules(board.settings),88);
       const startY = 55 + titleLines.length*30 + ruleLines.length*18 + 25;
 
@@ -1894,7 +2028,7 @@
       .grid-line { stroke: #bbb; stroke-width: 0.8; }
       .letter { font-family: Consolas, 'Liberation Mono', monospace; font-size: 19px; font-weight: bold; text-anchor: middle; dominant-baseline: central; }
       .word-item { font-family: 'Segoe UI', -apple-system, sans-serif; font-size: 13px; fill: #222; }
-      .coord-text { font-family: Consolas, monospace; font-size: 12px; fill: #444; }
+      .coord-text { font-family: Consolas, monospace; font-size: 10.5px; fill: #444; }
       .coord-header { font-family: 'Segoe UI', -apple-system, sans-serif; font-size: 14px; font-weight: bold; fill: #111; }
     </style>
   </defs>
@@ -2013,13 +2147,32 @@
       return svg;
     }
 
+    // Canvas encoders commonly write 96 dpi. Replace pHYs without re-encoding
+    // the pixels. This complete PNG chunk includes its length and CRC-32.
+    async function withPrintDensity(blob) {
+      const density = new Uint8Array([0,0,0,9,112,72,89,115,0,0,46,35,0,0,46,35,1,120,165,63,118]); // 11811 pixels/m
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const view = new DataView(bytes.buffer);
+      let pos = 8;
+      while (pos+12 <= bytes.length) {
+        const length = view.getUint32(pos);
+        const type = String.fromCharCode(...bytes.subarray(pos+4,pos+8));
+        if (type === "pHYs" || type === "IDAT") {
+          const next = type === "pHYs" ? pos+12+length : pos;
+          return new Blob([bytes.subarray(0,pos),density,bytes.subarray(next)],{type:"image/png"});
+        }
+        pos += length+12;
+      }
+      throw new Error("Не удалось записать разрешение PNG.");
+    }
+
     function svgTo300DpiPngBlob(svgString) {
       return new Promise((resolve, reject) => {
         const svgBlob = new Blob([svgString], { type: "image/svg+xml;charset=utf-8" });
         const url = URL.createObjectURL(svgBlob);
         const img = new Image();
         img.onload = () => {
-          const scale = 2.5;
+          const scale = 2480 / (img.naturalWidth || 800); // 210 mm at 300 dpi
           const canvas = document.createElement("canvas");
           canvas.width = (img.naturalWidth || 800) * scale;
           canvas.height = (img.naturalHeight || 1130) * scale;
@@ -2029,7 +2182,7 @@
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
           URL.revokeObjectURL(url);
           canvas.toBlob(blob => {
-            if (blob) resolve(blob);
+            if (blob) resolve(withPrintDensity(blob));
             else reject(new Error("Не удалось сформировать растровый PNG"));
           }, "image/png");
         };
@@ -2092,6 +2245,27 @@
       return copied;
     }
 
+    // Only download the large exporter bundles when a file needs them.
+    const exportLibraries = new Map();
+    function loadExporter(name) {
+      if (window[name]) return Promise.resolve();
+      if (exportLibraries.has(name)) return exportLibraries.get(name);
+      const file = name === 'XLSX' ? 'xlsx@0.18.5/dist/xlsx.full.min.js' : 'jszip@3.10.1/dist/jszip.min.js';
+      const loading = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = 'https://cdn.jsdelivr.net/npm/' + file;
+        script.onerror = () => {
+          exportLibraries.delete(name);
+          script.remove();
+          reject(new Error("Не удалось загрузить модуль "+name+". Проверьте соединение и повторите."));
+        };
+        script.onload = () => window[name] ? resolve() : script.onerror();
+        document.head.append(script);
+      });
+      exportLibraries.set(name, loading);
+      return loading;
+    }
+
     function exportBoardXLSX(board = currentBoardEntity().value) {
       if (typeof XLSX === "undefined") {
         toast("Библиотека XLSX ещё загружается...");
@@ -2136,15 +2310,12 @@
       toast(`Файл «${board.name}» (XLSX) сохранён.`);
     }
 
-    function printCurrentBoard() { openExport('board'); }
 
-    async function exportBookXLSX() {
+    async function exportBookXLSX(book = state.books[activeBookId]) {
       if (typeof XLSX === "undefined") {
         toast("Библиотека XLSX ещё загружается.");
         return;
       }
-      if (!activeBookId) return;
-      const book = state.books[activeBookId];
       if (!book || !book.topics.length) return;
 
       const wb = XLSX.utils.book_new();
@@ -2232,6 +2403,8 @@
           if (validated.books && Object.keys(validated.books).length) {
             importedBooks = validated.books;
           }
+        } else if (typeof raw.title === "string" && Array.isArray(raw.topics)) {
+          throw new Error("Для целой книги откройте «Проекты» и выберите «Импорт книги (JSON)».");
         } else if (raw.topics && typeof raw.topics === "object") {
           items = Object.values(raw.topics).map(t => ({
             name: t.name || "Тема",
@@ -2242,7 +2415,13 @@
           throw new Error("Неподдерживаемый формат JSON");
         }
 
-        const confirmed = await confirmModal(`Импортировать ${items.length} тем из файла?`, "Импорт тем");
+        // Validate the entire import before adding the first item.
+        for (const item of items) {
+          if (typeof item.name !== "string" || !Array.isArray(item.words) ||
+              item.words.some(w=>typeof w!=="string")) throw new Error("Некорректная тема");
+          if (item.board) item.board = validateBoard(item.board);
+        }
+        const confirmed = await confirmModal(`Добавить книг: ${Object.keys(importedBooks).length}, тем в библиотеку: ${items.length}? Существующие книги и темы сохранятся.`, "Импорт JSON");
         if (!confirmed) return;
         // A backup import must never overwrite an existing book with the same ID.
         for (const [id, book] of Object.entries(importedBooks)) {
@@ -2291,6 +2470,11 @@
         // the previously edited book grid despite the free board being active.
         renderConstructor(true);
       }
+      if (activeTab === "constructor" && tab !== "constructor" && $("generateButton").disabled) {
+        generationRequest++;
+        $("generateButton").disabled = false;
+        $("generationStatus").textContent = "";
+      }
       if (activeTab === "play" && tab !== "play") {
         pauseGameClock();
         cancelSelection();
@@ -2310,12 +2494,17 @@
         }
       });
 
+      window.scrollTo?.(0, 0);
+      if (tab === "constructor" && !options.bookEditor) {
+        setMobilePanel(currentBoardEntity().value.placements.length ? "grid" : "words");
+      }
       if (tab === "books") {
         if (!options.keepBook) { $("booksListView").hidden=false; $("bookDetailView").hidden=true; }
-        renderBooks();
+        if (!options.keepBook) renderBooks();
       }
       if (tab === "topics") renderTopics();
       if (tab === "play") {
+        updateGameNewBoard();
         if (!game) newGame();
         else {
           renderGame();
@@ -2476,12 +2665,12 @@
       async findTopic() {
         if (!this.canScan()) return;
         const topics = liveTopics();
-        if (!topics.length) { toast("Каталог пуст."); return; }
+        if (!topics.length) { toast("Библиотека пуста."); return; }
 
         const token = ++this.scanToken;
         const grid = [...this.grid];
         const ranked = [];
-        $("reverseSummary").textContent = "Сопоставление с каталогом…";
+        $("reverseSummary").textContent = "Сопоставление с библиотекой…";
 
         for (let i = 0; i < topics.length; i++) {
           const item = topics[i][1].value;
@@ -2503,7 +2692,7 @@
 
         if (!ranked.length) {
           $("reverseSummary").textContent = "Совпадений нет";
-          toast("Совпадений с каталогом не найдено.");
+          toast("Совпадений с библиотекой не найдено.");
           return;
         }
 
@@ -2515,8 +2704,9 @@
       async apply() {
         if (!this.canScan()) return;
         const words = parseWords($("reverseWords").value).words;
-
+        if (!words.length) { toast("Введите слова для проверки."); return; }
         const board = {
+          ...TopicDictionary.cleanNotes(editorTopic().wordNotes),
           id: uid(),
           name: currentBoardEntity().value.name,
           raw: $("reverseWords").value.slice(0, 30000),
@@ -2527,8 +2717,11 @@
           createdAt: Date.now()
         };
 
+        generationRequest++;
+        $("generateButton").disabled = false;
         commitBoard(board);
         await switchTab("constructor", {bookEditor:true});
+        setMobilePanel("grid");
         toast("Сетка перенесена в конструктор.");
       }
     };
@@ -2569,11 +2762,16 @@
       Sync.queuePush();
     }
     function updateGameNewBoard() {
-      $("playNewBoard").hidden = !game || stable(game.board) === stable(currentBoardEntity().value);
+      const current = currentBoardEntity().value;
+      $("playNewBoard").hidden = !game || !boardQuality(current).ready ||
+        StudioCore.signature(game.board) === StudioCore.signature(current);
     }
-    function newGame() {
+    function newGame(board = currentBoardEntity().value) {
       pauseGameClock();
-      game = { board: clone(currentBoardEntity().value), found: {}, elapsedMs: 0, manualPaused: false, completed: false };
+      cancelSelection();
+      gameCursor = 0;
+      gameSaveTick = 0;
+      game = { board: clone(board), found: {}, elapsedMs: 0, manualPaused: false, completed: false };
       renderGame();
       refreshGameClock();
       saveGame();
@@ -2584,6 +2782,11 @@
       if (!game) return;
       $("playCounter").textContent = `${Object.keys(game.found).length} / ${game.board.placements.length}`;
       $("playPause").textContent = game.manualPaused ? "Продолжить" : "Пауза";
+      $("playPause").disabled = game.completed;
+      $("playGrid").classList.toggle("paused", game.manualPaused);
+      $("playGrid").tabIndex = game.manualPaused || game.completed ? -1 : 0;
+      $("playStatus").textContent = game.completed ? "Все слова найдены!" :
+        game.manualPaused ? "Игра на паузе. Нажмите «Продолжить»." : "";
     }
     function renderGame() {
       if (!game) return;
@@ -2617,12 +2820,49 @@
       const sr = Math.sign(dr), sc = Math.sign(dc);
       return Array.from({ length: len + 1 }, (_, k) => (r1 + sr * k) * SIZE + c1 + sc * k);
     }
+    function canPlay() {
+      return game && activeTab === "play" && !game.manualPaused && !game.completed;
+    }
+
+    async function restartGame(useCurrent) {
+      if (!game || activeTab !== "play") return;
+      const previous = game;
+      const next = useCurrent ? currentBoardEntity().value : game.board;
+      if (!next.placements.length) return;
+      if (!game.completed && Object.keys(game.found).length &&
+          !await confirmModal("Сбросить найденные слова и таймер?", "Начать заново")) return;
+      if (game === previous && activeTab === "play") newGame(next);
+    }
+
+    function gameKey(event) {
+      if (!canPlay() || pointerId !== null || event.altKey || event.ctrlKey || event.metaKey) return;
+      const moves = {ArrowLeft:-1,ArrowRight:1,ArrowUp:-SIZE,ArrowDown:SIZE};
+      if (Object.hasOwn(moves,event.key)) {
+        event.preventDefault();
+        const next = gameCursor + moves[event.key];
+        if (next < 0 || next >= CELLS ||
+            Math.abs(next % SIZE - gameCursor % SIZE) > 1) return;
+        gameCursor = next;
+      } else if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        if (event.repeat) return;
+        if (selectionStart !== null) { finishSelection(); return; }
+        selectionStart = gameCursor;
+      } else if (event.key === "Escape") cancelSelection();
+      else return;
+      if (selectionStart !== null) selectionCells = straightLine(selectionStart,gameCursor);
+      $("playStatus").textContent = coord(gameCursor) + " · " + game.board.grid[gameCursor] +
+        (selectionStart === null ? "" : " · Начало " + coord(selectionStart) + ". Esc отменит выбор.");
+      paintGame();
+    }
+
     function cancelSelection() { pointerId = null; selectionStart = null; selectionCells = []; paintGame(); }
     function finishSelection() {
-      if (!game || selectionCells.length < 2) { cancelSelection(); return; }
+      if (!canPlay() || selectionCells.length < 2) { cancelSelection(); return; }
       const letters = selectionCells.map(i => game.board.grid[i]).join("");
       const reversed = [...letters].reverse().join("");
-      const match = game.board.placements.find(p => p.word === letters || p.word === reversed);
+      const remaining = game.board.placements.filter(p=>!Object.hasOwn(game.found,p.word));
+      const match = remaining.find(p=>p.word===letters) || remaining.find(p=>p.word===reversed);
       if (match && !Object.hasOwn(game.found, match.word)) {
         game.found[match.word] = [...selectionCells];
         Sound.play(true);
@@ -2630,7 +2870,7 @@
         if (Object.keys(game.found).length === game.board.placements.length) {
           pauseGameClock();
           game.completed = true;
-          $("victoryText").textContent = `${game.board.placements.length} слов за ${formatTime(game.elapsedMs)}.`;
+          $("victoryText").textContent = `Найдено слов: ${game.board.placements.length}. Время: ${formatTime(game.elapsedMs)}.`;
           $("victoryDialog").showModal();
         }
         saveGame();
@@ -2641,7 +2881,7 @@
     }
 
     function renderTopics() {
-      const query = $("topicSearch") ? $("topicSearch").value.trim().toLowerCase() : "";
+      const query = normalize($("topicSearch").value.trim());
       const records = liveTopics();
       $("topicCount").textContent = records.length;
       const container = $("topicsGrid");
@@ -2649,15 +2889,16 @@
 
       const filtered = records.filter(([, record]) => {
         const item = record.value;
-        return !query || item.name.toLowerCase().includes(query) ||
-          item.words.some(w => w.toLowerCase().includes(query));
+        return !query || normalize(item.name).includes(query) ||
+          item.words.some(w => normalize(w).includes(query));
       }).sort((a, b) => (b[1].value.updatedAt || 0) - (a[1].value.updatedAt || 0));
 
       filtered.forEach(([id, record]) => {
         const item = record.value;
         const card = node("article", "card topic-card");
         card.append(node("h3", "", item.name));
-        card.append(node("span", "muted small-text", `${item.words.length} слов · ${item.board ? "сетка готова" : "список слов"}`));
+        const status = !item.board ? "список слов" : boardQuality(item.board).ready ? "сетка готова" : "нужна проверка";
+        card.append(node("span", "muted small-text", `Слов: ${item.words.length} · ${status}`));
         card.append(node("p", "mono small-text muted", item.words.slice(0, 15).join(", ") + (item.words.length > 15 ? "…" : "")));
 
         const actions = node("div", "actions");
@@ -2678,9 +2919,10 @@
           copyText(item.words.join(", "), `Слова темы «${item.name}» скопированы`);
         }, "small"));
 
-        if (item.board) {
-          actions.append(action(" XLSX", () => {
-            exportBoardXLSX(item.board);
+        if (item.board && boardQuality(item.board).ready) {
+          actions.append(action("XLSX", async () => {
+            try { await loadExporter('XLSX'); exportBoardXLSX(item.board); }
+            catch (error) { toast(error.message); }
           }, "small"));
           actions.append(action(" Сетка (Excel)", () => {
             copyText(gridTSV(item.board.grid), `Сетка «${item.name}» скопирована для Excel.`);
@@ -2688,7 +2930,7 @@
         }
 
         actions.append(action("Удалить", async () => {
-          const ok = await confirmModal(`Удалить тему «${item.name}» из каталога?`, "Удаление темы");
+          const ok = await confirmModal(`Удалить тему «${item.name}» из библиотеки?`, "Удаление темы");
           if (!ok) return;
           state.topics[id] = { rev: nextRevision(), deleted: true };
           stateChanged();
@@ -2701,7 +2943,7 @@
       });
 
       if (!filtered.length) {
-        container.append(node("div", "card subtle muted", records.length ? "Ничего не найдено по запросу." : "Сохранённых тем пока нет. Нажмите « Сохранить» в конструкторе."));
+        container.append(node("div", "card subtle muted", records.length ? "Ничего не найдено по запросу." : "Сохранённых тем пока нет. Нажмите «В библиотеку» в конструкторе."));
       }
     }
 
@@ -2727,10 +2969,14 @@
       persistHistory();
     }
     function moveHistory(delta) {
+      const notes = TopicDictionary.cleanNotes(editorTopic().wordNotes);
       const board = editorHistory.move(historyKey(), currentBoardEntity().value, delta);
       if (!board) return;
       generationRequest++;
       $('generateButton').disabled=false;
+      // Grid history should not roll back a correction made in the dictionary.
+      delete board.wordNotes;
+      Object.assign(board, notes);
       restoringHistory=true;
       try { commitBoard(board); } finally { restoringHistory=false; }
       persistHistory();
@@ -2754,6 +3000,22 @@
       const signature=StudioCore.signature(board);
       if(qualityCache.signature!==signature)qualityCache={signature,value:boardQuality(board)};
       const q=qualityCache.value;
+      const dirs=allowedDirections(board.settings).map(([dr,dc])=>ALL_DIRS.find(d=>d[0]===dr&&d[1]===dc)[2]);
+      $('directionHint').textContent=dirs.length?'Слова идут '+dirs.join(' ') : 'Выберите хотя бы одно направление.';
+      $('directionHint').classList.toggle('error-text',!dirs.length);
+      $('fillerHint').textContent={
+        freq:'В свободных клетках чаще будут привычные для языка буквы. Изменения применятся при перестроении.',
+        uniform:'Все буквы равновероятны. Изменения применятся при перестроении.',
+        dots:'Пустые клетки останутся точками, в том числе при печати.'
+      }[board.settings.filler];
+      $('applyGridSettings').hidden=!q.total;
+      $('applyGridSettings').disabled=!dirs.length;
+      $('applyGridSettings').textContent=$('generateButton').textContent;
+      $('revealButton').disabled=!board.placements.length;
+      $('editorPlayButton').disabled=!board.placements.length || !q.ready;
+      $('editorPlayButton').title=!q.ready?'Сначала создайте сетку и исправьте ошибки':'Начать или продолжить игру';
+      $('saveTopicButton').disabled=!q.total;
+      $('saveTopicButton').title=q.ready?'Сохранить независимую копию этой сетки':'Для сохранения нужна готовая сетка';
       $('qualitySummary').replaceChildren(node('div','quality-score',`${q.found} / ${q.total}`),node('p','quality-note',q.ready?'Слова на месте. Сетка готова.':'Слов найдено на поле'));
       $('qualityDetails').replaceChildren();
       for(const issue of q.issues){const item=node('div',`quality-item ${issue.level}`);item.append(node('strong','',issue.title),node('span','muted',issue.detail));$('qualityDetails').append(item);}
@@ -2788,8 +3050,8 @@
       }).catch(()=>{glossaryError=true;}).finally(()=>{
         pronunciationLoad=null;
         renderTopicIpa(parseWords($('wordsInput').value).words);
-        if($('glossaryDialog').open)renderGlossary();
-        if($('exportDialog').open)renderExport();
+        if($('glossaryDialog').hasAttribute('open'))renderGlossary();
+        if($('exportDialog').hasAttribute('open'))renderExport();
       });
     }
     const noIpa='Нет транскрипции';
@@ -2802,8 +3064,8 @@
 
     function refreshDictionaries(){
       renderTopicIpa(parseWords($('wordsInput').value).words);
-      if($('glossaryDialog').open)renderGlossary();
-      if($('exportDialog').open)renderExport();
+      if($('glossaryDialog').hasAttribute('open'))renderGlossary();
+      if($('exportDialog').hasAttribute('open'))renderExport();
     }
     async function readLexiconFile(part){
       const response=await fetch('assets/lexicon/'+part+'.json.gz');
@@ -2823,7 +3085,7 @@
       return entries;
     },refreshDictionaries);
     function topicWordList(topic){
-      return topic.raw?.trim()?parseWords(topic.raw).words:topic.words||[];
+      return typeof topic.raw==="string"?parseWords(topic.raw).words:topic.words||[];
     }
     function editorTopic(){
       return isBookEditor()?state.books[activeBookId]?.topics[activeBookTopicIndex]:state.board.value;
@@ -2889,6 +3151,11 @@
     }
     function renderIpaList(id,rows,book){
       const esc=StudioPrint.esc;
+      if(!rows.length){
+        const message=id==='glossaryList' && !selectedTopics().length ? 'Выберите хотя бы одну тему.' : 'По этим условиям слов нет.';
+        $(id).replaceChildren(node('p','muted small-text empty-list',message));
+        return;
+      }
       $(id).innerHTML=rows.map(([word,ipa,source,d],i)=>{
         const link=d.sourceUrl?`<a href="${esc(d.sourceUrl)}" target="_blank" rel="noopener">${esc(source)}</a>`:esc(source);
         const actions=d.english?d.topics.map((topic,j)=>`<button type="button" data-row="${i}" data-topic="${j}">${id==='glossaryList'?esc(topic.name)+' · ':''}Уточнить</button>`).join(''):'';
@@ -2912,23 +3179,27 @@
       const fallback=rows.filter(r=>r[3].sourceUrl).length;
       const unresolved=rows.filter(r=>r[3].english&&!r[3].ru).length;
       const failed=rows.some(r=>r[3].status==='error');
-      return ` · IPA из доп. источников: ${fallback} · без перевода: ${unresolved}`+(failed?' · Словарь недоступен. Нажмите «Найти недостающие» для повтора.':'');
+      return ` · IPA из доп. источников: ${fallback} · без перевода: ${unresolved}`+(failed?' · Словарь недоступен. Повторите поиск через «Пропуски и доп. источники».':'');
     }
     function topicRows(words){
       return wordRows(words,isBookEditor()?state.books[activeBookId]:null,editorTopic());
     }
     function renderTopicIpa(words){
       $('topicIpa').hidden=!words.length;
-      if(!words.length)return;
+      if(!words.length || !words.some(w=>/^[a-z]+$/i.test(w))){
+        $('topicIpa').hidden=true;
+        $('topicIpaList').replaceChildren();
+        return;
+      }
       if(!glossaryError)loadPronunciations();
       const rows=topicRows(words);
       const shown=topicFind?rows.filter(lookupResult):rows;
-      $('topicIpaStatus').textContent=(pronunciations?`Слов: ${rows.length} · без транскрипции: ${rows.filter(r=>!r[1]).length}`:ipaLoadStatus())+dictionaryStats(rows);
+      $('topicIpaStatus').textContent=(pronunciations?`Слов: ${rows.length} · без транскрипции: ${rows.filter(r=>r[3].english&&!r[1]).length}`:ipaLoadStatus())+dictionaryStats(rows);
       if(topicFind)$('topicIpaStatus').textContent+=' · показано: '+shown.length;
       $('copyTopicIpa').textContent=topicFind?'Скопировать показанные слова ('+shown.length+')':'Скопировать слова темы';
       $('retryTopicIpa').hidden=!glossaryError;
       $('copyTopicIpa').disabled=!shown.length||rows.some(r=>r[3].english&&r[3].status==='loading')||!pronunciations&&!glossaryError;
-      $('findTopicWords').textContent=topicFind?'Показать все слова':'Найти недостающие';
+      $('findTopicWords').textContent=topicFind?'Показать все слова':'Пропуски и доп. источники';
       renderIpaList('topicIpaList',shown,isBookEditor()?state.books[activeBookId]:null);
     }
     function selectedTopics(){
@@ -2969,6 +3240,10 @@
       if(canReset)option(ipaChoices,'Вернуть автоматический выбор','reset');
       readings.forEach(({head,ipa},i)=>option(ipaChoices,`${head} · ${ipa} · Wiktionary (US)`,String(i)));
       ipaChoices.disabled=(!readings.length&&!canReset)||Object.hasOwn(book?.pronunciations||{},word);
+      $('senseHint').textContent=Object.hasOwn(book?.pronunciations||{},word)
+        ? 'Для всей книги задана ручная запись. Изменить её можно в разделе «Свои транскрипции».'
+        : d.suggestion ? 'Предложенный перевод станет подтверждённым после сохранения. Проверьте его по контексту.'
+        : 'Перевод сохраняется только для этой темы.';
       $('senseLinks').replaceChildren();
       for(const head of new Set([word,...entries.map(e=>e[0])])){
         const a=node('a','','Wiktionary · '+head);
@@ -3005,6 +3280,7 @@
       const changed={...topic,wordNotes:{theme:name,words:notes}};
       if(book){
         topic.wordNotes=changed.wordNotes;
+        if(isBookEditor() && editorTopic()===topic) bookEditorBoard.value.wordNotes=clone(changed.wordNotes);
         book.updatedAt=Date.now();
       }else{
         state.board=entityFrom(state.board,changed);
@@ -3023,34 +3299,54 @@
       const failed=words.some(w=>dictionary.lookup(w.toLowerCase()).status==='error');
       if(isBook){
         bookFind=failed||!bookFind;
-        if(bookFind)$('onlyMissing').checked=false;
+        if(bookFind)$('onlyMissing').checked=$('onlyUntranslated').checked=false;
       }else topicFind=failed||!topicFind;
       dictionary.ensure(words,true);
       if(glossaryError)loadPronunciations();
       refreshDictionaries();
     }
     function visibleGlossaryRows(rows){
-      const search=$('glossarySearch').value.trim().toLowerCase();
-      return rows.filter(row=>row[0].includes(search)&&(!$('onlyMissing').checked||!row[1])&&(!bookFind||lookupResult(row)));
+      const fold=text=>normalize(text).replace(/\u0301/g,'');
+      const search=fold($('glossarySearch').value.trim());
+      const ipa=$('onlyMissing').checked, ru=$('onlyUntranslated').checked;
+      return rows.filter(row=>{
+        const [word,reading,,details]=row;
+        const match=fold(word).includes(search)||fold(details.ru||details.suggestion).includes(search);
+        const gap=(!ipa&&!ru)||(details.english&&((ipa&&!reading)||(ru&&!details.ru)));
+        return match && gap && (!bookFind || lookupResult(row));
+      });
     }
+    // Search and gap filters only change the view. Keep the calculated
+    // readings and translations until the selection or its data changes.
+    let glossarySelection = [];
+    let glossaryElements = new Map();
     function renderGlossary(){
-      $('findBookWords').textContent=bookFind?'Показать все слова':'Найти недостающие';
+      $('findBookWords').textContent=bookFind?'Снять отбор':'Пропуски и доп. источники';
       const boxes=[...$('glossaryTopics').querySelectorAll('input')];
       const count=boxes.filter(el=>el.checked).length;
       $('glossaryScopeTitle').textContent=count===boxes.length?`Все темы (${count})`:`Выбрано тем: ${count} из ${boxes.length}`;
-      const rows=selectedGlossaryRows(),shown=visibleGlossaryRows(rows);
-      $('glossaryCount').textContent=!pronunciations?ipaLoadStatus():`Слов: ${rows.length} · без транскрипции: ${rows.filter(r=>!r[1]).length} · показано: ${shown.length}`;
+      glossarySelection=selectedGlossaryRows();
+      renderIpaList('glossaryList',glossarySelection,state.books[activeBookId]);
+      const entries = $('glossaryList').children;
+      glossaryElements = new Map(glossarySelection.map((row,i)=>[row,entries[i]]));
+      filterGlossary();
+    }
+    function filterGlossary(){
+      const rows=glossarySelection,shown=visibleGlossaryRows(rows);
+      $('glossaryCount').textContent=!pronunciations?ipaLoadStatus():`Слов: ${rows.length} · без транскрипции: ${rows.filter(r=>r[3].english&&!r[1]).length} · показано: ${shown.length}`;
       $('glossaryCount').textContent+=dictionaryStats(rows);
+      if(rows.some(r=>r[3].status==='error'))$('findBookWords').textContent='Повторить поиск';
       $('retryBookIpa').hidden=!glossaryError;
       $('copyGlossary').disabled=!shown.length||(!pronunciations&&!glossaryError)||shown.some(r=>r[3].english&&r[3].status==='loading');
-      $('copyGlossary').textContent=`Скопировать ${$('onlyMissing').checked||bookFind||$('glossarySearch').value?'показанные слова':'словарь'} (${shown.length})`;
+      $('copyGlossary').textContent=`Скопировать ${$('onlyMissing').checked||$('onlyUntranslated').checked||bookFind||$('glossarySearch').value?'показанные слова':'словарь'} (${shown.length})`;
       $('copyGlossaryStatus').textContent='';
-      renderIpaList('glossaryList',shown,state.books[activeBookId]);
+      if(shown.length) $('glossaryList').replaceChildren(...shown.map(row=>glossaryElements.get(row)));
+      else renderIpaList('glossaryList',[],state.books[activeBookId]);
     }
     function openGlossary(topicId){
       const book=state.books[activeBookId];if(!book)return;
       bookFind=false;
-      $('glossarySearch').value='';$('onlyMissing').checked=false;
+      $('glossarySearch').value='';$('onlyMissing').checked=$('onlyUntranslated').checked=false;
       $('glossaryScope').open=false;
       $('glossaryTopics').replaceChildren();
       for(const topic of book.topics){
@@ -3061,7 +3357,11 @@
       }
       $('glossaryCorrections').value=Object.entries(book.pronunciations||{}).map(([w,v])=>w+' '+v).join('\n');
       $('glossaryFeedback').textContent='';
-      $('glossaryDialog').showModal();loadPronunciations();renderGlossary();
+      $('glossaryDialog').showModal();
+      $('glossaryDialog').scrollTop=0;
+      $('glossaryList').scrollTop=0;
+      loadPronunciations();
+      renderGlossary();
     }
     function savePronunciations(){
       const book=state.books[activeBookId];if(!book)return;
@@ -3077,7 +3377,7 @@
       }
       book.pronunciations=updates;book.updatedAt=Date.now();stateChanged();renderGlossary();renderTopicIpa(parseWords($('wordsInput').value).words);
       $('glossaryFeedback').textContent='Правки сохранены в книге.';
-      if($('exportDialog').open)renderExport();
+      if($('exportDialog').hasAttribute('open'))renderExport();
     }
     function exportData() {
       if(exportScope==='book'){
@@ -3087,6 +3387,10 @@
       const board=clone(currentBoardEntity().value);
       return {title:board.name,book:false,boards:[board]};
     }
+    function englishGlossary() {
+      return glossaryRows(state.books[activeBookId]).filter(row=>row[3].english);
+    }
+
     function openExport(scope='board') {
       exportScope=scope;exportPage=0;
       $('includeGlossary').checked=scope==='book'&&Boolean(state.books[activeBookId]?.topics.some(t=>t.words?.some(w=>/^[a-z]+$/i.test(w))));
@@ -3100,6 +3404,7 @@
         // after its parent dialog becomes hidden. Give each opening a fresh
         // browsing context while retaining its sandbox and accessibility attrs.
         dialog.showModal();
+        dialog.scrollTop=0;
         const oldFrame=$('printPreview');
         const newFrame=oldFrame.cloneNode(false);
         newFrame.removeAttribute('srcdoc');
@@ -3112,46 +3417,85 @@
     }
     function renderExport() {
       const data=exportData(),format=$('exportFormat').value,sheets=$('exportSheets').value;
-      const showGlossary=data.book&&format==='pdf';
+      const showGlossary=data.book&&format==='pdf'&&data.boards.some(b=>b.words.some(w=>/^[a-z]+$/i.test(w)));
       $('glossaryOption').hidden=!showGlossary;
       if(showGlossary&&$('includeGlossary').checked){
         if(!glossaryError)loadPronunciations();
-        data.glossary=glossaryRows(state.books[activeBookId]);
+        data.glossary=englishGlossary();
       }
       const missing=data.glossary?.filter(r=>!r[1]).length||0;
       const untranslated=data.glossary?.filter(r=>r[3].english&&!r[3].ru).length||0;
       $('glossarySummary').textContent=!data.glossary?'':glossaryError?'Не удалось загрузить базу IPA. Откройте «Проверить слова» для повтора.':!pronunciations?'Загрузка базы IPA…':`Слов: ${data.glossary.length}. Без транскрипции: ${missing}. Без перевода: ${untranslated}.${missing||untranslated?' Заполните пропуски перед печатью.':''}`;
-      $('previewGlossary').disabled=!data.glossary?.length;
+      $('previewGlossary').hidden=!data.glossary?.length;
+      $('editGlossary').hidden=!data.glossary;
+      $('editGlossary').dataset.gaps=String(Boolean(missing||untranslated));
+      $('editGlossary').textContent=missing||untranslated?'К пропускам':'Проверить слова';
+      if (data.glossary?.some(row=>row[3].status==='loading')) $('glossarySummary').textContent='Загрузка переводов…';
       const checks=data.boards.map(boardQuality);
       const errors=checks.filter(q=>!q.ready).length;
       const warnings=checks.reduce((n,q)=>n+q.issues.filter(x=>x.level==='warn').length,0);
       $('exportTitle').textContent=data.book?`Экспорт · ${data.title}`:'Экспорт темы';
-      $('exportQuality').textContent=!data.boards.length?'В книге пока нет тем.':errors?`${errors} из ${data.boards.length} сеток требуют исправлений. Вернитесь к проверке качества. Исходник JSON можно сохранить в любом состоянии.`:warnings?`Сетки готовы. Замечаний: ${warnings}. Проверьте их в редакторе перед печатью.`:'Проверка пройдена. Все слова и ответы на месте.';
+      const problem=checks.findIndex(q=>!q.ready);
+      const first=problem<0 ? checks.findIndex(q=>q.issues.length) : problem;
+      const issue=checks[first]?.issues.find(i=>i.level==='error')||checks[first]?.issues[0];
+      const detail=first<0?'':`${data.book?'№ '+(first+1)+' · '+data.boards[first].name+' — ':''}${issue.title}.`;
+      const quality=$('exportQuality');
+      quality.dataset.state=errors||!checks.length?'error':warnings?'warn':'ok';
+      quality.textContent=!checks.length?'В книге пока нет тем.':errors?
+        `Не готово сеток: ${errors} из ${checks.length}. ${detail} JSON доступен всегда.`:
+        warnings?`Замечаний по сеткам: ${warnings}. ${detail}`:'Все слова и ответы на месте.';
+      const fix=$('exportFix');
+      fix.hidden=first<0 || format==='json';
+      fix.textContent=data.book?'К теме № '+(first+1)+' →':'К проверке →';
+      fix.onclick=()=>{
+        $('exportDialog').close();
+        if(data.book) openTopicInConstructor(activeBookId,first,{autoGenerate:false});
+        setMobilePanel('settings');
+        document.querySelector('.studio-inspector')?.scrollIntoView?.({block:'center'});
+      };
       $('performExportButton').disabled=exporting||Boolean(data.glossary&&(!pronunciations||missing||untranslated))||((errors>0||!data.boards.length)&&format!=='json');
       const labels={pdf:'Печать / PDF',svg:data.book||sheets==='both'?'Скачать SVG · ZIP':'Скачать SVG',png:data.book||sheets==='both'?'Скачать PNG · ZIP':'Скачать PNG',xlsx:'Скачать XLSX',tsv:'Копировать для Excel',raw:'Копировать 225 букв',json:'Скачать JSON'};
       $('performExportButton').textContent=labels[format];
       $('exportSheets').disabled=['xlsx','tsv','raw','json'].includes(format);
-      $('exportDescription').textContent=format==='pdf'?'В окне печати выберите «Сохранить как PDF», масштаб 100% и отключите колонтитулы браузера.':format==='svg'||format==='png'?'Файлы для типографии. Несколько листов собираются в ZIP; PNG — 300 DPI.':format==='json'?'Редактируемый исходник. Макет справа показывает печатную версию.':'Табличные данные. Макет справа показывает печатную версию.';
-      if(['svg','png'].includes(format)){
+      $('exportDescription').textContent=format==='pdf'?'Для PDF выберите «Сохранить как PDF», масштаб 100% и отключите колонтитулы.':
+        format==='svg'||format==='png'?'Несколько листов сохраняются в ZIP.'+(format==='png'?' Ширина PNG — 2480 пикселей при 300 DPI.':''):
+        format==='json'?(data.book?'Для восстановления откройте «Импорт книги» в проектах.':'Откройте файл через «Импорт JSON» в библиотеке.'):'В предпросмотре показана печатная версия.';
+      const vector=['svg','png'].includes(format);
+      if(vector){
+        // Defer SVG creation until the page is visible.
         exportPages=[];
         for(const board of data.boards){
-          if(sheets!=='answers')exportPages.push(createTypographySVG(board,false));
-          if(sheets!=='puzzle')exportPages.push(createTypographySVG(board,true));
+          if(sheets!=='answers')exportPages.push({board,answer:false});
+          if(sheets!=='puzzle')exportPages.push({board,answer:true});
         }
-        exportPage=Math.max(0,Math.min(exportPage,exportPages.length-1));
-        $('printPreview').srcdoc=`<!doctype html><html lang="ru"><meta charset="utf-8"><style>body{margin:0}svg{display:block;width:100%;height:auto}</style><body>${exportPages[exportPage]||''}</body></html>`;
       }else{
         exportPages=StudioPrint.pages({...data,sheets});
-        exportPage=Math.max(0,Math.min(exportPage,exportPages.length-1));
-        $('printPreview').srcdoc=StudioPrint.documentHTML(data.title,exportPages[exportPage]||'',true);
       }
-      $('previewPageCount').textContent=`${exportPages.length?exportPage+1:0} / ${exportPages.length}`;
+      showExportPage(exportPage);
+    }
+
+    function showExportPage(index) {
+      exportPage=Math.max(0,Math.min(Number.isInteger(index)?index:exportPage,exportPages.length-1));
+      const page=exportPages[exportPage];
+      const frame=$('printPreview');
+      if(page?.board){
+        const svg=createTypographySVG(page.board,page.answer);
+        frame.srcdoc=`<!doctype html><html lang="ru"><meta charset="utf-8"><style>body{margin:0}svg{display:block;width:100%;height:auto}</style><body>${svg}</body></html>`;
+      }else{
+        frame.srcdoc=StudioPrint.documentHTML($('exportTitle').textContent,page||'',true);
+      }
+      const number=exportPages.length?exportPage+1:0;
+      $('previewPageCount').textContent=number+' / '+exportPages.length;
+      $('previewTotal').textContent='/ '+exportPages.length;
+      $('previewPage').max=Math.max(1,exportPages.length);
+      $('previewPage').value=number||'';
+      $('previewPage').disabled=!exportPages.length;
       $('previewPrev').disabled=exportPage<=0;
       $('previewNext').disabled=exportPage>=exportPages.length-1;
     }
     function printDocument(data,sheets) {
       const win=window.open('','_blank');
-      if(!win){toast('Разрешите всплывающие окна для печати.');return;}
+      if(!win)throw new Error('Браузер заблокировал окно печати. Разрешите всплывающие окна для этого сайта.');
       const pages=StudioPrint.pages({...data,sheets});
       win.document.open();
       win.document.write(StudioPrint.documentHTML(data.title,pages.join('')));
@@ -3164,21 +3508,25 @@
       if(exporting)return;
       const data=exportData(),format=$('exportFormat').value,sheets=$('exportSheets').value;
       if(format!=='json'&&(!data.boards.length||data.boards.some(b=>!boardQuality(b).ready))){renderExport();return;}
-      if(format==='pdf'&&data.book&&$('includeGlossary').checked){
-        data.glossary=glossaryRows(state.books[activeBookId]);
+      if(format==='pdf'&&data.book&&!$('glossaryOption').hidden&&$('includeGlossary').checked){
+        data.glossary=englishGlossary();
         if(!pronunciations||data.glossary.some(row=>!row[1]||(row[3].english&&!row[3].ru))){renderExport();return;}
       }
       exporting=true;$('performExportButton').disabled=true;$('exportStatus').textContent='Подготовка…';
       try{
         if(format==='pdf')printDocument(data,sheets);
         else if(format==='json')download(JSON.stringify(data.book?state.books[activeBookId]:{topics:[{name:data.title,words:data.boards[0].words,board:data.boards[0]}]},null,2),`${filename(data.title)}.json`,'application/json');
-        else if(format==='xlsx'){if(typeof XLSX==='undefined')throw new Error('Не загрузилась библиотека Excel. Проверьте соединение и повторите.');if(data.book)await exportBookXLSX();else exportBoardXLSX(data.boards[0]);}
+        else if(format==='xlsx'){
+          await loadExporter('XLSX');
+          if(data.book)await exportBookXLSX({...data,topics:data.boards});
+          else exportBoardXLSX(data.boards[0]);
+        }
         else if(format==='tsv'){if(!await copyText(gridTSV(data.boards[0].grid)))throw new Error('Копирование не выполнено. Разрешите доступ к буферу обмена.');}
         else if(format==='raw'){if(!await copyText(data.boards[0].grid.join('')))throw new Error('Копирование не выполнено. Разрешите доступ к буферу обмена.');}
         else{
           const types=sheets==='both'?[false,true]:[sheets==='answers'];
           const zipNeeded=data.book||types.length>1;
-          if(zipNeeded&&typeof JSZip==='undefined')throw new Error('Не загрузилась библиотека ZIP. Проверьте соединение и повторите.');
+          if(zipNeeded) await loadExporter('JSZip');
           const zip=zipNeeded?new JSZip():null;
           for(let i=0;i<data.boards.length;i++){
             const board=data.boards[i];
@@ -3195,7 +3543,7 @@
         }
         $('exportStatus').textContent=format==='pdf'?'Открыто окно печати.':'Готово.';
       }catch(error){$('exportStatus').textContent=error.message;toast(error.message);}
-      finally{exporting=false;renderExport();}
+      finally{exporting=false;if($('exportDialog').hasAttribute('open'))renderExport();}
     }
     function bindStudioEvents() {
       $('undoButton').addEventListener('click',()=>moveHistory(-1));
@@ -3203,12 +3551,17 @@
       document.addEventListener('keydown',event=>{
         if(activeTab!=='constructor'||!(event.ctrlKey||event.metaKey)||document.querySelector('dialog[open]'))return;
         if(event.target?.matches?.('input,textarea,select,[contenteditable="true"]'))return;
-        if(event.key.toLowerCase()==='z'){event.preventDefault();moveHistory(event.shiftKey?1:-1);}
-        if(event.key.toLowerCase()==='y'){event.preventDefault();moveHistory(1);}
+        if(event.code==='KeyZ'||event.key.toLowerCase()==='z'){event.preventDefault();moveHistory(event.shiftKey?1:-1);}
+        if(event.code==='KeyY'||event.key.toLowerCase()==='y'){event.preventDefault();moveHistory(1);}
       });
       document.querySelectorAll('[data-panel]').forEach(b=>b.addEventListener('click',()=>setMobilePanel(b.dataset.panel)));
       $('resumeDraftButton').addEventListener('click',()=>switchTab('constructor'));
-      $('editorPlayButton').addEventListener('click',()=>{if(!currentBoardEntity().value.placements.length){toast('Сначала создайте сетку.');return;} if(!game || StudioCore.signature(game.board)!==StudioCore.signature(currentBoardEntity().value))newGame();switchTab('play',{bookEditor:true});});
+      $('editorPlayButton').addEventListener('click',()=>{
+        const board=currentBoardEntity().value;
+        if (!boardQuality(board).ready) { toast("Сначала исправьте сетку."); return; }
+        if(!game || StudioCore.signature(game.board)!==StudioCore.signature(board))newGame();
+        switchTab('play',{bookEditor:true});
+      });
       $('editorAuditButton').addEventListener('click',()=>{$('reverseLoad').click();switchTab('reverse',{bookEditor:true});});
       $('copyToFreeButton').addEventListener('click',async()=>{
         const copy=clone(currentBoardEntity().value);
@@ -3220,8 +3573,9 @@
         currentBoardEntity().value.settings=settingsFromUI();
         if(isBookEditor()){state.books[activeBookId].topics[activeBookTopicIndex].settings=clone(currentBoardEntity().value.settings);state.books[activeBookId].updatedAt=Date.now();}
         generationRequest++;$('generateButton').disabled=false;
+        $('generationStatus').textContent='';
         rememberBoard(before,currentBoardEntity().value,'Настройки');
-        $('rebuildHint').hidden=false;stateChanged();renderStudio();
+        $('rebuildHint').hidden=!before.placements.length;stateChanged();renderStudio();
       }));
       $('editorExportButton').addEventListener('click',()=>openExport('board'));
       $('glossaryButton').onclick=()=>openGlossary();
@@ -3236,7 +3590,7 @@
         return copyIpa(topicFind?rows.filter(lookupResult):rows);
       };
       $('copyGlossary').onclick=async()=>{
-        const rows=visibleGlossaryRows(selectedGlossaryRows());
+        const rows=visibleGlossaryRows(glossarySelection);
         $('copyGlossaryStatus').textContent=await copyIpa(rows)?`Скопировано: ${rows.length}`:'Не удалось скопировать. Выделите текст списка вручную.';
       };
       for(const id of ['selectAllGlossary','clearGlossary']){
@@ -3245,21 +3599,56 @@
           renderGlossary();
         };
       }
-      $('editGlossary').onclick=()=>openGlossary();
+      $('editGlossary').onclick=()=>{
+        openGlossary();
+        if($('editGlossary').dataset.gaps==='true'){
+          const rows=glossarySelection;
+          $('onlyMissing').checked=rows.some(row=>row[3].english&&!row[1]);
+          $('onlyUntranslated').checked=rows.some(row=>row[3].english&&!row[3].ru);
+          filterGlossary();
+        }
+      };
       $('closeGlossary').onclick=()=>$('glossaryDialog').close();
-      $('glossarySearch').oninput=renderGlossary;
-      $('onlyMissing').onchange=renderGlossary;
+      $('glossaryDialog').addEventListener('close',()=>{
+        if ($('glossaryDialog').open) return;
+        glossarySelection=[];
+        glossaryElements.clear();
+        $('glossaryList').replaceChildren();
+        $('glossaryList').onclick=null;
+      });
+      $('glossarySearch').oninput=()=>{$('glossaryList').scrollTop=0;filterGlossary();};
+      $('onlyMissing').onchange=$('onlyUntranslated').onchange=()=>{
+        bookFind=false;
+        $('findBookWords').textContent='Пропуски и доп. источники';
+        $('glossaryList').scrollTop=0;
+        filterGlossary();
+      };
       $('saveGlossary').onclick=savePronunciations;
-      $('includeGlossary').onchange=()=>{exportPage=0;renderExport();};
+      $('includeGlossary').onchange=()=>{exportPage=0;$('exportStatus').textContent='';renderExport();};
       $('previewGlossary').onclick=()=>{
-        exportPage=exportPages.findIndex(page=>page.includes('class="glossary"'));
-        renderExport();
+        const first=exportPages.findIndex(page=>typeof page==='string'&&page.includes('class="glossary"'));
+        if(first>=0)showExportPage(first);
+        $('printPreview').scrollIntoView?.({block:'nearest'});
       };
       $('bookExportButton').addEventListener('click',()=>openExport('book'));
       $('closeExportButton').addEventListener('click',()=>$('exportDialog').close());
-      ['exportFormat','exportSheets'].forEach(id=>$(id).addEventListener('change',()=>{exportPage=0;renderExport();}));
-      $('previewPrev').addEventListener('click',()=>{exportPage--;renderExport();});
-      $('previewNext').addEventListener('click',()=>{exportPage++;renderExport();});
+      $('exportDialog').addEventListener('close',()=>{
+        if(!$('exportDialog').open) exportPages=[];
+      });
+      ['exportFormat','exportSheets'].forEach(id=>$(id).addEventListener('change',()=>{exportPage=0;$('exportStatus').textContent='';renderExport();}));
+      $('previewPrev').addEventListener('click',()=>showExportPage(exportPage-1));
+      $('previewNext').addEventListener('click',()=>showExportPage(exportPage+1));
+      $('previewPage').onchange=()=>showExportPage(Number($('previewPage').value)-1);
+      $('previewPage').onkeydown=event=>{
+        if(event.key==='Enter'){event.preventDefault();$('previewPage').onchange();}
+      };
+      $('exportDialog').addEventListener('keydown',event=>{
+        if(event.target.matches('input,select,textarea') || event.altKey || event.ctrlKey || event.metaKey)return;
+        if(event.key==='ArrowLeft'||event.key==='ArrowRight'){
+          event.preventDefault();
+          showExportPage(exportPage+(event.key==='ArrowLeft'?-1:1));
+        }
+      });
       $('performExportButton').addEventListener('click',performExport);
       $('regenerateBookButton').addEventListener('click',()=>generateAllBookGrids(true));
       $('batchGenModal').addEventListener('cancel',()=>{batchCancelRequested=true;});
@@ -3270,17 +3659,38 @@
         btn.addEventListener("click", () => switchTab(btn.dataset.tab, {bookEditor: btn.dataset.tab === "constructor" && !btn.closest("nav")}));
       });
 
+      $("applyGridSettings").onclick=()=>$("generateButton").click();
+      $("topicName").addEventListener("keydown", event=>{
+        if(event.key==="Enter"&&!event.isComposing){event.preventDefault();$("wordsInput").focus();}
+      });
+      $("wordsInput").addEventListener("keydown", event=>{
+        if (event.key==="Enter" && (event.ctrlKey||event.metaKey) && !event.isComposing) {
+          event.preventDefault();
+          $("generateButton").click();
+        }
+      });
       $("wordsInput").addEventListener("input", () => { autoSaveMetaOnly(); updateInputWarnings(); });
       $("topicName").addEventListener("input", () => { autoSaveMetaOnly(); renderTopicIpa(parseWords($("wordsInput").value).words); });
       $("generateButton").addEventListener("click", executeRebuild);
 
-      $("saveTopicButton").addEventListener("click", () => {
-        const b = currentBoardEntity().value;
-        if (!b.words.length) { toast("Сначала создайте сетку со словами."); return; }
-        const id = "topic:" + b.name.toLowerCase();
-        state.topics[id] = { rev: nextRevision(), deleted: false, value: { name: b.name, words: [...b.words], board: clone(b), updatedAt: Date.now() } };
+      $("saveTopicButton").addEventListener("click", async () => {
+        const board = clone(currentBoardEntity().value);
+        const words = topicWordList(board);
+        if (!words.length) { toast("Введите слова темы."); return; }
+        if (!boardQuality(board).ready) {
+          toast("Перед сохранением в библиотеку создайте сетку и исправьте ошибки.");
+          setMobilePanel(board.placements.length?"settings":"words");
+          return;
+        }
+        Object.assign(board,TopicDictionary.cleanNotes(editorTopic().wordNotes));
+        const id = "topic:" + board.name.toLowerCase();
+        const previous = state.topics[id];
+        if (previous && !previous.deleted && stable(previous.value.board)!==stable(board)) {
+          if (!await confirmModal(`Заменить сохранённую тему «${board.name}»? Чтобы сохранить обе версии, измените название.`, "Тема уже в библиотеке")) return;
+        }
+        state.topics[id] = {rev:nextRevision(),deleted:false,value:{name:board.name,words,board,updatedAt:Date.now(),conflict:false}};
         stateChanged();
-        toast("Тема сохранена в каталог.");
+        toast("Тема сохранена в библиотеке.");
       });
 
       $("clearButton").addEventListener("click", async () => {
@@ -3288,7 +3698,7 @@
         const session = editorSession;
         const message = inBook
           ? "Очистить сетку этой темы в книге? Список слов и название сохранятся."
-          : "Очистить свободную сетку? Книги и каталог тем сохранятся.";
+          : "Очистить свободную сетку? Книги и библиотека сохранятся.";
         const ok = await confirmModal(message, "Очистка");
         if (!ok || session !== editorSession || inBook !== isBookEditor()) return;
         generationRequest++;
@@ -3308,179 +3718,6 @@
         renderConstructor();
       });
 
-      $("xlsxButton").addEventListener("click", () => exportBoardXLSX());
-      $("headerExcel").addEventListener("click", () => openExport(activeTab === "books" && !$("bookDetailView").hidden ? "book" : "board"));
-
-      $("tsvButton").addEventListener("click", () => {
-        copyText(gridTSV(currentBoardEntity().value.grid), "Сетка скопирована для Excel (TSV).");
-      });
-
-      $("rawButton").addEventListener("click", () => {
-        copyText(currentBoardEntity().value.grid.join(""), "Скопировано 225 символов матрицы.");
-      });
-
-      $("printButton").addEventListener("click", () => printCurrentBoard());
-
-      /* ==========================================================================
-         СЛУШАТЕЛИ ЭКСПОРТА ТИПОГРАФИИ (SVG / 300 DPI) ДЛЯ ТЕКУЩЕЙ ТЕМЫ
-         ========================================================================== */
-      $("openTypoModalBtn")?.addEventListener("click", () => {
-        const board = currentBoardEntity().value;
-        if (!board || !board.grid || !board.words.length) {
-          toast("Сначала создайте или перестройте сетку темы.");
-          return;
-        }
-        $("typoModal")?.showModal();
-      });
-
-      $("closeTypoModalBtn")?.addEventListener("click", () => $("typoModal")?.close());
-
-      $("downloadPuzzleSvgBtn")?.addEventListener("click", () => {
-        const board = currentBoardEntity().value;
-        const svg = createTypographySVG(board, false);
-        download(svg, `${filename(board.name)}_головоломка.svg`, "image/svg+xml;charset=utf-8");
-        toast("Векторный SVG задания скачан.");
-      });
-
-      $("downloadPuzzlePngBtn")?.addEventListener("click", async () => {
-        const board = currentBoardEntity().value;
-        toast("Генерация растра 300 DPI…");
-        try {
-          const svg = createTypographySVG(board, false);
-          const pngBlob = await svgTo300DpiPngBlob(svg);
-          downloadBlob(pngBlob, `${filename(board.name)}_головоломка_300dpi.png`);
-          toast("Файл PNG 300 DPI сохранён.");
-        } catch (err) {
-          toast("Ошибка генерации PNG: " + err.message);
-        }
-      });
-
-      $("downloadAnswersSvgBtn")?.addEventListener("click", () => {
-        const board = currentBoardEntity().value;
-        const svg = createTypographySVG(board, true);
-        download(svg, `${filename(board.name)}_ответы.svg`, "image/svg+xml;charset=utf-8");
-        toast("Векторный SVG с ответами скачан.");
-      });
-
-      $("downloadAnswersPngBtn")?.addEventListener("click", async () => {
-        const board = currentBoardEntity().value;
-        toast("Генерация растра 300 DPI с ответами…");
-        try {
-          const svg = createTypographySVG(board, true);
-          const pngBlob = await svgTo300DpiPngBlob(svg);
-          downloadBlob(pngBlob, `${filename(board.name)}_ответы_300dpi.png`);
-          toast("Файл ответов PNG 300 DPI сохранён.");
-        } catch (err) {
-          toast("Ошибка генерации PNG: " + err.message);
-        }
-      });
-
-      /* ==========================================================================
-         СЛУШАТЕЛИ ПАКЕТНОГО ЭКСПОРТА ВСЕЙ КНИГИ В ZIP
-         ========================================================================== */
-      $("openBatchTypoModalBtn")?.addEventListener("click", () => {
-        if (!activeBookId) return;
-        const book = state.books[activeBookId];
-        if (!book || !book.topics.length) {
-          toast("В книге нет тем для экспорта.");
-          return;
-        }
-        if ($("batchTypoProgressWrap")) $("batchTypoProgressWrap").hidden = true;
-        if ($("startBatchTypoBtn")) $("startBatchTypoBtn").disabled = false;
-        $("batchTypoModal")?.showModal();
-      });
-
-      $("closeBatchTypoModalBtn")?.addEventListener("click", () => $("batchTypoModal")?.close());
-
-      $("startBatchTypoBtn")?.addEventListener("click", async () => {
-        if (typeof JSZip === "undefined") {
-          toast("Библиотека JSZip ещё загружается. Подождите секунду...");
-          return;
-        }
-
-        if (!activeBookId) return;
-        const book = state.books[activeBookId];
-        if (!book || !book.topics.length) return;
-
-        const incPuzzles = $("batchIncludePuzzles")?.checked;
-        const incAnswers = $("batchIncludeAnswers")?.checked;
-        const fmtSvg = $("batchFormatSvg")?.checked;
-        const fmtPng = $("batchFormatPng")?.checked;
-
-        if (!incPuzzles && !incAnswers) {
-          toast("Выберите хотя бы один тип файлов (задания или ответы).");
-          return;
-        }
-        if (!fmtSvg && !fmtPng) {
-          toast("Выберите хотя бы один формат (SVG или PNG 300 DPI).");
-          return;
-        }
-
-        if ($("startBatchTypoBtn")) $("startBatchTypoBtn").disabled = true;
-        if ($("batchTypoProgressWrap")) $("batchTypoProgressWrap").hidden = false;
-
-        const zip = new JSZip();
-        const total = book.topics.length;
-        const puzzlesFolder = incPuzzles ? zip.folder("Головоломки") : null;
-        const answersFolder = incAnswers ? zip.folder("Ответы") : null;
-
-        for (let i = 0; i < total; i++) {
-          const t = book.topics[i];
-          const pct = Math.round(((i + 1) / total) * 100);
-          if ($("batchTypoStatus")) $("batchTypoStatus").textContent = `Обработка темы ${i + 1} из ${total}: «${t.name}»…`;
-          if ($("batchTypoPercent")) $("batchTypoPercent").textContent = `${pct}%`;
-          if ($("batchTypoProgressFill")) $("batchTypoProgressFill").style.width = `${pct}%`;
-
-          let grid = t.grid;
-          let placements = t.placements;
-          if (!grid || !placements || !placements.length) {
-            toast("Сначала создайте недостающие сетки книги.");
-            $("startBatchTypoBtn").disabled = false;
-            return;
-          }
-
-          const boardData = {
-            name: `${i + 1}. ${t.name}`,
-            grid,
-            placements,
-            words: t.words,
-            settings: t.settings || book.settings
-          };
-
-          const prefix = String(i + 1).padStart(2, "0") + "_" + filename(t.name);
-
-          if (incPuzzles && puzzlesFolder) {
-            const pSvg = createTypographySVG(boardData, false);
-            if (fmtSvg) puzzlesFolder.file(`${prefix}_задание.svg`, pSvg);
-            if (fmtPng) {
-              const pPngBlob = await svgTo300DpiPngBlob(pSvg);
-              puzzlesFolder.file(`${prefix}_задание_300dpi.png`, pPngBlob);
-            }
-          }
-
-          if (incAnswers && answersFolder) {
-            const aSvg = createTypographySVG(boardData, true);
-            if (fmtSvg) answersFolder.file(`${prefix}_ответы.svg`, aSvg);
-            if (fmtPng) {
-              const aPngBlob = await svgTo300DpiPngBlob(aSvg);
-              answersFolder.file(`${prefix}_ответы_300dpi.png`, aPngBlob);
-            }
-          }
-
-          await sleep(15);
-        }
-
-        if ($("batchTypoStatus")) $("batchTypoStatus").textContent = "Упаковка архива ZIP…";
-        const content = await zip.generateAsync({ type: "blob" });
-        downloadBlob(content, `${filename(book.title)}_Типография.zip`);
-
-        book.updatedAt = Date.now();
-        stateChanged();
-
-        $("batchTypoModal")?.close();
-        toast(`Архив «${book.title}» успешно скачан!`);
-      });
-
       $("topicSearch").addEventListener("input", renderTopics);
       $("exportBackup").addEventListener("click", exportBackup);
       $("importBackup").addEventListener("click", () => $("backupFile").click());
@@ -3490,8 +3727,9 @@
 
       $("backToBookBtn").addEventListener("click", () => {
         if (activeBookId) {
-          switchTab("books");
-          openBook(activeBookId);
+          const index = activeBookTopicIndex;
+          switchTab("books", {keepBook:true});
+          openBook(activeBookId,index);
         }
       });
 
@@ -3516,13 +3754,22 @@
         renderBooks();
       });
 
+      function validateBookRules() {
+        const valid = ["bookDirH","bookDirV","bookDirD"].some(id=>$(id).checked);
+        $("bookRuleError").hidden=valid;
+        $("bookModalSave").disabled=!valid;
+        return valid;
+      }
+      for (const id of ["bookDirH","bookDirV","bookDirD"]) $(id).onchange=validateBookRules;
       $("createBookBtn").addEventListener("click", () => {
         $("bookModalTitle").textContent = "Создать новую книгу";
         ["bookDirH","bookDirV","bookDirD","bookDirR","bookAllowOverlap"].forEach(id => $(id).checked = true);
         $("bookFillerMode").value = "freq";
         $("bookModalName").value = "Новая книга";
         $("bookModalAuthor").value = "WordVault Studio";
+        validateBookRules();
         $("bookModal").showModal();
+        $("bookModalName").select?.();
       });
 
       $("editBookSettingsBtn").addEventListener("click", () => {
@@ -3538,11 +3785,20 @@
         $("bookDirR").checked = b.settings.reverse;
         $("bookAllowOverlap").checked = b.settings.overlap;
         $("bookFillerMode").value = b.settings.filler;
+        validateBookRules();
         $("bookModal").showModal();
       });
 
       $("bookModalCancel").addEventListener("click", () => $("bookModal").close());
 
+      for (const id of ["bookModalName","bookModalAuthor"]) {
+        $(id).addEventListener("keydown", event => {
+          if (event.key==="Enter" && !event.isComposing) {
+            event.preventDefault();
+            $("bookModalSave").click();
+          }
+        });
+      }
       $("bookModalSave").addEventListener("click", () => {
         const title = $("bookModalName").value.trim() || "Сборник филвордов";
         const author = $("bookModalAuthor").value.trim() || "WordVault";
@@ -3555,6 +3811,7 @@
           filler: $("bookFillerMode").value
         };
 
+        if (!validateBookRules()) return;
         if (activeBookId && state.books[activeBookId] && $("bookModalTitle").textContent.includes("Настройки")) {
           const b = state.books[activeBookId];
           b.title = title;
@@ -3579,6 +3836,23 @@
         openBook(activeBookId);
       });
 
+      $("bookSearch").oninput = filterBookTopics;
+      $("bookFilter").onchange = filterBookTopics;
+      $("resetBookSearch").onclick = () => { resetTopicFilters(); filterBookTopics(); };
+      $("moveCancel").onclick = () => $("moveDialog").close();
+      $("moveForm").onsubmit = event => {
+        event.preventDefault();
+        $("moveDialog").close();
+        moveTopic(moveTarget,Number($("movePosition").value)-1);
+      };
+      $("fastTopicWords").oninput = () => {
+        const parsed = parseWords($("fastTopicWords").value);
+        const hint = $("fastTopicHint");
+        hint.hidden = !$("fastTopicWords").value;
+        hint.textContent = `Слов: ${parsed.words.length}` +
+          (parsed.duplicates ? ` · повторов: ${parsed.duplicates}` : "") +
+          (parsed.rejected.length ? " · проверьте " + parsed.rejected.slice(0,3).join(", ") : " · Enter добавит тему");
+      };
       $("addFastTopicBtn").addEventListener("click", addFastTopicToBook);
       $("fastTopicWords").addEventListener("keydown", e => {
         if (e.key === "Enter") { e.preventDefault(); addFastTopicToBook(); }
@@ -3600,7 +3874,8 @@
 
       $("batchAutoSplit").addEventListener("change", refreshBatchPreview);
 
-      $("batchSampleBtn").addEventListener("click", () => {
+      $("batchSampleBtn").addEventListener("click", async () => {
+        if ($("batchImportText").value.trim() && !await confirmModal("Заменить введённый текст примером?", "Вставить пример")) return;
         $("batchImportText").value = `# Космос\n\nПЛАНЕТА, ЗВЕЗДА, ОРБИТА, КОМЕТА, СПУТНИК, АСТЕРОИД, ГАЛАКТИКА\n\n# Подводный мир\nАКУЛА, ДЕЛЬФИН, КИТ, КОРАЛЛ, СКАТ, РИФ, МЕДУЗА, КРАБ, ОСЬМИНОГ\n\n1. Лесные животные: ВОЛК, ЛИСИЦА, МЕДВЕДЬ, РЫСЬ, БАРСУК, БОБР, ЗАЯЦ`;
         refreshBatchPreview();
       });
@@ -3608,6 +3883,8 @@
       $("batchImportCancel").addEventListener("click", () => $("batchImportModal").close());
 
       $("batchImportApply").addEventListener("click", () => {
+        clearTimeout(batchInputDebounce);
+        refreshBatchPreview();
         if (!activeBookId || !parsedBatchResult) {
           $("batchImportModal").close();
           return;
@@ -3632,8 +3909,7 @@
             raw: t.raw,
             words: t.words,
             grid: null,
-            placements: [],
-            found: []
+            placements: []
           });
         });
 
@@ -3647,20 +3923,16 @@
       $("generateAllBookGridsBtn").addEventListener("click", () => generateAllBookGrids(false));
       $("batchGenCancel").addEventListener("click", () => { batchCancelRequested = true; });
 
-      $("printFullBookBtn").addEventListener("click", printFullBook);
-      $("exportBookXlsxBtn").addEventListener("click", exportBookXLSX);
-      $("exportBookJsonBtn").addEventListener("click", () => {
-        if (!activeBookId) return;
-        const book = state.books[activeBookId];
-        download(JSON.stringify(book, null, 2), `${filename(book.title)}.json`, "application/json");
-      });
-
       $("importBookBtn").addEventListener("click", () => $("bookFileInput").click());
       $("bookFileInput").addEventListener("change", async e => {
         const file = e.target.files[0];
         if (!file) return;
         try {
+          if (file.size > MAX_PAYLOAD*2) throw new Error("Файл слишком большой");
           const imported = JSON.parse(await file.text());
+          if (imported?.format === "WordVaultBackup" || (imported?.topics && !imported.title)) {
+            throw new Error("Для копии или отдельной темы выберите «Импорт JSON» в библиотеке.");
+          }
           if (!imported || typeof imported.title !== "string" || !Array.isArray(imported.topics) ||
               imported.topics.length > MAX_TOPICS ||
               imported.topics.some(t => !t || typeof t.name !== "string" || !Array.isArray(t.words) ||
@@ -3674,6 +3946,13 @@
             books: { [id]: { ...imported, id, updatedAt: Date.now() } }
           }).books[id];
           if (!safe) throw new Error("Не удалось проверить содержимое книги");
+          const ids = new Set();
+          for (const topic of safe.topics) {
+            if (ids.has(topic.id)) topic.id=uid();
+            ids.add(topic.id);
+            if (!topic.grid && topic.placements.length) throw new Error("Есть ответы без сетки");
+            if (topic.grid) validateBoard(topic);
+          }
           state.books[id] = safe;
           stateChanged();
           toast(`Книга «${imported.title}» успешно импортирована!`);
@@ -3684,8 +3963,21 @@
         e.target.value = "";
       });
 
+      $("playPause").onclick = () => {
+        if (!game || game.completed) return;
+        cancelSelection();
+        game.manualPaused = !game.manualPaused;
+        refreshGameClock();
+        saveGame();
+      };
+      $("playRestart").onclick = () => restartGame(false);
+      $("playLoadNew").onclick = () => restartGame(true);
       const playGrid = $("playGrid");
+      playGrid.addEventListener("keydown",gameKey);
+      playGrid.addEventListener("focus",paintGame);
+      playGrid.addEventListener("blur",cancelSelection);
       playGrid.addEventListener("pointerdown", e => {
+        if (!canPlay() || e.button !== 0 || pointerId !== null) return;
         const el = document.elementFromPoint(e.clientX, e.clientY)?.closest("#playGrid .cell");
         if (!el) return;
         const idx = Number(el.dataset.index);
@@ -3705,7 +3997,12 @@
         paintGame();
       });
 
-      playGrid.addEventListener("pointerup", finishSelection);
+      playGrid.addEventListener("pointerup", event => {
+        if (pointerId !== event.pointerId) return;
+        const end = document.elementFromPoint(event.clientX,event.clientY)?.closest("#playGrid .cell");
+        if (end && selectionStart !== null) selectionCells=straightLine(selectionStart,Number(end.dataset.index));
+        finishSelection();
+      });
       playGrid.addEventListener("pointercancel", cancelSelection);
 
       // Слушатели раздела «Реверс-аудит»
@@ -3728,9 +4025,11 @@
       });
 
       $("reverseLoad").addEventListener("click", () => {
+        Reverse.invalidate();
+        Reverse.active = null;
         Reverse.grid = [...currentBoardEntity().value.grid];
         Reverse.writeRaw();
-        $("reverseWords").value = currentBoardEntity().value.words.join(", ");
+        $("reverseWords").value = topicWordList(currentBoardEntity().value).join(", ");
         Reverse.render();
       });
 
@@ -3764,6 +4063,7 @@
 
       $("soundButton").addEventListener("click", () => {
         Sound.muted = !Sound.muted;
+        if (!Sound.muted) Sound.play();
         $("soundButton").textContent = Sound.muted ? "Звук: выкл" : "Звук: вкл";
       });
 
@@ -3798,6 +4098,7 @@
       renderBooks();
       game = state.game || await DB.get("wv_game_v4") || null;
       if (game) state.game = clone(game);
+      setMobilePanel(state.board.value.placements.length ? "grid" : "words");
       await Sync.init(local);
       await persistState();
       updateInputWarnings();

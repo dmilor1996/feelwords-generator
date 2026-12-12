@@ -4,22 +4,46 @@
   const esc=s=>String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const coord=i=>String.fromCharCode(65+i%15)+(Math.floor(i/15)+1);
   function rules(s={}){const dirs=[];if(s.h)dirs.push('по горизонтали');if(s.v)dirs.push('по вертикали');if(s.d)dirs.push('по диагонали');return `Найдите слова ${dirs.join(', ')}${s.reverse?', в том числе в обратном направлении':''}. ${s.overlap===false?'Слова не пересекаются.':'Слова могут пересекаться.'}`;}
+  // Reserve extra lines for long titles, IPA variants and translations.
+  // Pagination must stay deterministic in a sandboxed preview and in print.
+  function splitBySpace(items,capacity,cost){
+    const groups=[];
+    let remaining=0;
+    for(const item of items){
+      const size=cost(item);
+      if(size>remaining){groups.push([]);remaining=capacity;}
+      groups[groups.length-1].push(item);
+      remaining-=size;
+    }
+    return groups;
+  }
+  function glossarySpace([word,ipa,,details]){
+    const length=(details?.ru?.length||0)+(details?.disambiguate?details.topics[0].name.length+3:0);
+    return Math.max(1,Math.ceil((word.length+(ipa||'').length)/25))+
+      Math.max(1,Math.ceil(length/24))+1;
+  }
   function pages({title,author='',boards,book=false,sheets='both',glossary=[]}){
     const result=[];
-    const puzzlePages=boards.map((b,i)=>puzzle(b,i,false));
+    const puzzlePages=sheets==='answers'?[]:boards.map((b,i)=>puzzle(b,i,false));
     if(book&&sheets!=='answers'){
       result.push(`<div class="cover"><div class="eyebrow">WORDVAULT / КОЛЛЕКЦИЯ</div><h1>${esc(title)}</h1><p>${boards.length} филвордов · 15 × 15</p><div class="author">${esc(author)}</div></div>`);
-      const chunks=Math.ceil(boards.length/24);
-      let pageNumber=2+chunks;
+      const contents=splitBySpace(boards.map((b,i)=>({name:b.name,i})),24,
+        ({name})=>Math.max(1,Math.ceil((name||"").length/46)));
+      let pageNumber=2+contents.length;
       const pageNumbers=puzzlePages.map(group=>{const first=pageNumber;pageNumber+=group.length;return first;});
-      for(let i=0;i<chunks;i++)result.push(`<div class="eyebrow">СОДЕРЖАНИЕ</div><h1>Темы книги</h1><div class="toc">${boards.slice(i*24,(i+1)*24).map((b,j)=>`<div><span>${i*24+j+1}. ${esc(b.name)}</span><span>${pageNumbers[i*24+j]}</span></div>`).join('')}</div>`);
+      for(const group of contents){
+        const rows=group.map(({name,i})=>`<div><span>${i+1}. ${esc(name)}</span><span>${pageNumbers[i]}</span></div>`);
+        result.push(`<div class="eyebrow">СОДЕРЖАНИЕ</div><h1>Темы книги</h1><div class="toc">${rows.join('')}</div>`);
+      }
     }
     if(sheets!=='answers')puzzlePages.forEach(group=>result.push(...group));
     if(sheets!=='puzzle')boards.forEach((b,i)=>result.push(...puzzle(b,i,true)));
-    if(book) for(let start=0;start<glossary.length;start+=16){
-      const rows=glossary.slice(start,start+16);
+    const columns=book?splitBySpace(glossary,24,glossarySpace):[];
+    for(let i=0;i<columns.length;i+=2){
+      const left=columns[i], right=columns[i+1]||[];
+      const rows=[...left,...right];
       const column=items=>items.map(([word,ipa,source,details])=>`<div class="entry"><b>${esc(word)}</b><span>${esc(ipa||'Нет транскрипции')}${source==='Ручная запись'?' *':''}</span>${details?.english?`<small>${esc(details.ru||'Перевод не выбран')}${details.disambiguate?' · '+esc(details.topics[0].name):''}</small>`:''}</div>`).join('');
-      result.push(`<div class="eyebrow">СЛОВАРЬ / ENGLISH (US)</div><h1>Словарь</h1><p class="rules">Американское произношение · IPA${rows.some(row=>row[2]==='Ручная запись')?' · * ручная запись':''}</p><div class="glossary"><div>${column(rows.slice(0,8))}</div><div>${column(rows.slice(8))}</div></div>`);
+      result.push(`<div class="eyebrow">СЛОВАРЬ / ENGLISH (US)</div><h1>Словарь</h1><p class="rules">Американское произношение · IPA${rows.some(row=>row[2]==='Ручная запись')?' · * ручная запись':''}</p><div class="glossary"><div>${column(left)}</div><div>${column(right)}</div></div>`);
     }
     return result.map((content,i)=>`<section class="page">${content}<footer><span>${esc(title)}</span><span>${i+1} / ${result.length}</span></footer></section>`);
   }
@@ -44,14 +68,14 @@
   function puzzle(b,i,answer){
     const occupied=new Set((b.placements||[]).flatMap(p=>p.cells));
     const entries=answer?(b.placements||[]).map(p=>`<span>${esc(p.word)} <small>${coord(p.cells[0])}–${coord(p.cells.at(-1))}</small></span>`):b.words.map(w=>`<span>□ ${esc(w)}</span>`);
-    const head=`<div class="eyebrow">${answer?'ОТВЕТЫ':'ФИЛВОРД'} / ${String(i+1).padStart(2,'0')}</div><h1>${esc(b.name)}</h1>`;
+    const head=`<div class="eyebrow">${answer?'ОТВЕТЫ':'ФИЛВОРД'} / ${String(i+1).padStart(2,'0')}</div><h1${(b.name||"").length>48?' class="long-name"':''}>${esc(b.name)}</h1>`;
     const result=[`<div class="puzzle-heading">${head}<p class="rules">${esc(answer?'Сетка ответов и координаты слов.':rules(b.settings))}</p></div><div class="grid">${(b.grid||Array(225).fill('·')).map((ch,n)=>`<span>${answer&&!occupied.has(n)?'':esc(ch)}</span>`).join('')}${answer?answerRoutes(b):''}</div><h2>${answer?'Координаты':`Найдите ${b.words.length} слов`}${entries.length>24?' · список продолжается на следующей странице':''}</h2><div class="words">${entries.slice(0,24).join('')}</div>`];
     for(let start=24;start<entries.length;start+=90)result.push(`${head}<h2>${answer?'Координаты':'Список слов'} · продолжение</h2><div class="words continuation">${entries.slice(start,start+90).join('')}</div>`);
     return result;
   }
   function documentHTML(title,content,preview=false){return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>
-    @page{size:A4;margin:0}*{box-sizing:border-box}body{margin:0;background:#e9eae4;color:#222;font-family:Arial,sans-serif}.page{position:relative;width:210mm;height:297mm;padding:16mm 20mm 22mm;background:white;margin:0 auto 8mm;break-after:page;page-break-after:always;overflow-wrap:anywhere}.page:last-child{break-after:auto;page-break-after:auto}.eyebrow{font-size:8pt;letter-spacing:1.3pt;color:#777;margin-bottom:6mm}h1{font-size:20pt;line-height:1.15;font-weight:500;margin:0 0 4mm}h2{font-size:10pt;font-weight:500;margin:7mm 0 3mm}.rules{font-size:9pt;line-height:1.5;margin:0 0 8mm}.puzzle-heading{height:46mm}.grid{width:145mm;height:145mm;display:grid;grid-template-columns:repeat(15,1fr);grid-template-rows:repeat(15,1fr);border-top:.25mm solid #bbb;border-left:.25mm solid #bbb;margin:0 auto}.grid span{display:flex;align-items:center;justify-content:center;border-right:.25mm solid #bbb;border-bottom:.25mm solid #bbb;font:12pt monospace}.grid{position:relative}.answer-routes-print{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}.words{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2mm 5mm;font-size:8pt}.words span{break-inside:avoid}.words.continuation{margin-top:10mm;row-gap:4mm}.words small{color:#666;font-size:6.5pt}footer{position:absolute;bottom:12mm;left:20mm;right:20mm;border-top:.2mm solid #ddd;padding-top:3mm;display:flex;justify-content:space-between;gap:5mm;font-size:7pt;color:#888}footer span:first-child{max-width:85%}.cover{min-height:247mm;display:flex;flex-direction:column;justify-content:center}.cover h1{font-size:42pt;line-height:1.12}.cover p{font-size:12pt;color:#777}.author{margin-top:20mm;font-size:11pt}.toc{font-size:9pt}.toc>div{min-height:7mm;display:flex;justify-content:space-between;border-bottom:.2mm solid #eee;padding:1.5mm 0;gap:6mm}.glossary{display:grid;grid-template-columns:1fr 1fr;gap:9mm}.entry{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:0 2mm;border-bottom:.2mm solid #ddd;padding:1.2mm 0;font:9pt/1.2 Arial,sans-serif}.entry span{color:#444}.entry small{flex:1 0 100%;font-size:8pt}.controls{position:fixed;top:10px;right:10px;z-index:2;padding:10px;background:#fff;border:1px solid #ddd}.controls button{padding:8px 12px;cursor:pointer}@media print{body{background:#fff}.page{margin:0}.controls{display:none}}
-    ${preview?'.page{margin:0;transform-origin:top left}body{background:white}@media(max-width:790px){.page{zoom:.65}}@media(max-width:530px){.page{zoom:.56}}@media(max-width:450px){.page{zoom:.46}}@media(max-width:360px){.page{zoom:.38}}':''}
+    @page{size:A4;margin:0}*{box-sizing:border-box}body{margin:0;background:#e9eae4;color:#222;font-family:Arial,sans-serif}.page{position:relative;width:210mm;height:297mm;padding:16mm 20mm 22mm;background:white;margin:0 auto 8mm;break-after:page;page-break-after:always;overflow-wrap:anywhere}.page:last-child{break-after:auto;page-break-after:auto}.eyebrow{font-size:8pt;letter-spacing:1.3pt;color:#777;margin-bottom:6mm}h1{font-size:20pt;line-height:1.15;font-weight:500;margin:0 0 4mm}h2{font-size:10pt;font-weight:500;margin:7mm 0 3mm}.rules{font-size:9pt;line-height:1.5;margin:0 0 8mm}.puzzle-heading{height:46mm}.long-name{font-size:13pt;line-height:1.1;margin-bottom:2mm}.grid{width:145mm;height:145mm;display:grid;grid-template-columns:repeat(15,1fr);grid-template-rows:repeat(15,1fr);border-top:.25mm solid #bbb;border-left:.25mm solid #bbb;margin:0 auto}.grid span{display:flex;align-items:center;justify-content:center;border-right:.25mm solid #bbb;border-bottom:.25mm solid #bbb;font:12pt monospace}.grid{position:relative}.answer-routes-print{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}.words{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2mm 5mm;font-size:8pt}.words span{break-inside:avoid}.words small{white-space:nowrap}.words.continuation{margin-top:10mm;row-gap:4mm}.words small{color:#666;font-size:6.5pt}footer{position:absolute;bottom:12mm;left:20mm;right:20mm;border-top:.2mm solid #ddd;padding-top:3mm;display:flex;justify-content:space-between;gap:5mm;font-size:7pt;color:#888}footer span:first-child{max-width:85%}.cover{min-height:247mm;display:flex;flex-direction:column;justify-content:center}.cover h1{font-size:42pt;line-height:1.12}.cover p{font-size:12pt;color:#777}.author{margin-top:20mm;font-size:11pt}.toc{font-size:9pt}.toc>div>span:last-child{flex:none}.toc>div{min-height:7mm;display:flex;justify-content:space-between;border-bottom:.2mm solid #eee;padding:1.5mm 0;gap:6mm}.glossary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9mm}.entry{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:0 2mm;border-bottom:.2mm solid #ddd;padding:1.2mm 0;font:9pt/1.2 Arial,sans-serif}.entry span{color:#444;min-width:0}.entry small{flex:1 0 100%;font-size:8pt}.controls{position:fixed;top:10px;right:10px;z-index:2;padding:10px;background:#fff;border:1px solid #ddd}.controls button{padding:8px 12px;cursor:pointer}@media print{body{background:#fff}.page{margin:0}.controls{display:none}}
+    ${preview?'.page{margin:0;transform-origin:top left}html{overflow-x:hidden}body{background:white}@supports (zoom:calc(100vw / 210mm)){.page{zoom:min(1,calc(99vw / 210mm))}}@supports not (zoom:calc(100vw / 210mm)){@media(max-width:794px){.page{zoom:.62}}@media(max-width:500px){.page{zoom:.43}}@media(max-width:350px){.page{zoom:.29}}}':''}
     </style></head><body>${content}</body></html>`;}
   return {pages,documentHTML,rules,esc};
 });

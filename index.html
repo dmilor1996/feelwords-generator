@@ -6,16 +6,12 @@
   <meta name="theme-color" content="#f5f5f2">
   <title>WordVault Studio — книги филвордов и конструктор</title>
 
-  <!-- Внешние библиотеки: SheetJS для Excel и JSZip для пакетного экспорта -->
-  <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script defer src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
-
   <script defer src="https://www.gstatic.com/firebasejs/13.0.0/firebase-app-compat.js"></script>
   <script defer src="https://www.gstatic.com/firebasejs/13.0.0/firebase-auth-compat.js"></script>
   <script defer src="https://www.gstatic.com/firebasejs/13.0.0/firebase-firestore-compat.js"></script>
 
-  <link rel="stylesheet" href="assets/base.css">
-  <link rel="stylesheet" href="assets/studio.css">
+  <link rel="stylesheet" href="assets/base.css?v=20261213">
+  <link rel="stylesheet" href="assets/studio.css?v=20261213">
 </head>
 
 <body>
@@ -34,7 +30,6 @@
           Подключение…
         </button>
         <button id="soundButton" class="small" aria-label="Переключить звук">Звук: выкл</button>
-        <button id="headerExcel" class="small hide-mobile">Экспорт</button>
       </div>
     </div>
   </header>
@@ -49,9 +44,6 @@
 
   <main>
     <section id="view-constructor" class="stack">
-      <div id="freeContextBanner" class="book-header-banner free-editor-banner">
-        <div class="row wrap"><span class="context-dot"></span><b>Свободный конструктор</b><span class="muted small-text">Ваш отдельный черновик</span></div>
-      </div>
       <div id="bookContextBanner" class="book-header-banner" hidden>
         <div class="row wrap banner-info"><span class="badge">Книга</span><b id="bannerBookTitle">—</b><span>/</span><span id="bannerTopicTitle">—</span><span id="bannerTopicPos" class="muted small-text"></span></div>
         <div class="row wrap banner-nav-actions">
@@ -62,23 +54,26 @@
         </div>
       </div>
       <div class="editor-heading row between wrap">
-        <div><div class="eyebrow">WORDVAULT / STUDIO</div><h2>Слова становятся игрой.</h2><div id="storageStatus" role="status">Загрузка черновика…</div></div>
-        <div class="row wrap"><button id="undoButton" class="small" title="Отменить (Ctrl/⌘ Z)" disabled>↶ Отменить</button><button id="redoButton" class="small" title="Повторить (Ctrl/⌘ Shift Z)" disabled>↷</button><button id="editorExportButton" class="primary">Экспорт ↗</button></div>
+        <div>
+          <h2 id="freeContextBanner">Свободный конструктор</h2>
+          <div id="storageStatus" role="status">Загрузка черновика…</div>
+        </div>
+        <div class="row wrap"><button id="undoButton" class="small" title="Отменить (Ctrl/⌘ Z)" disabled>↶ Отменить</button><button id="redoButton" aria-label="Повторить" class="small" title="Повторить (Ctrl/⌘ Shift Z)" disabled>↷</button><button id="editorExportButton" class="primary">Экспорт ↗</button></div>
       </div>
-      <div class="mobile-editor-tabs" aria-label="Панели конструктора"><button data-panel="words" aria-pressed="false">Слова</button><button data-panel="grid" aria-pressed="true">Сетка</button><button data-panel="settings" aria-pressed="false">Проверка</button></div>
+      <div class="mobile-editor-tabs" aria-label="Панели конструктора"><button data-panel="words" aria-pressed="false">Слова</button><button data-panel="grid" aria-pressed="true">Сетка</button><button data-panel="settings" aria-pressed="false">Настройки</button></div>
       <div class="studio-workspace" data-mobile-panel="grid">
         <aside class="studio-words stack" aria-label="Слова темы">
           <div class="card stack">
             <div class="section-label"><span>01</span> Содержание</div>
             <label for="topicName">Название темы</label><input id="topicName" type="text" maxlength="120" value="Новая тема">
             <div class="row between"><label for="wordsInput">Слова</label><span id="wordCount" class="badge">0 слов</span></div>
-            <textarea id="wordsInput" rows="11" placeholder="ПЛАНЕТА
+            <textarea id="wordsInput" maxlength="30000" rows="8" placeholder="ПЛАНЕТА
 ОРБИТА
 КОМЕТА
 ГАЛАКТИКА" aria-describedby="wordInputHelp"></textarea>
-            <p id="wordInputHelp" class="muted small-text">Через пробел, запятую или новую строку. 2–15 букв. Ё → Е.</p>
+            <p id="wordInputHelp" class="muted small-text">Через пробел, запятую или новую строку. 2–15 букв. Ё → Е.</p>
             <span id="rebuildHint" class="badge badge-amber" hidden>Нужно перестроить сетку</span><div id="wordWarnings" class="notice" hidden></div>
-            <button id="generateButton" class="primary">Создать сетку</button><button id="saveTopicButton">В библиотеку</button>
+            <button id="generateButton" class="primary" title="Ctrl или ⌘ + Enter">Создать сетку</button><button id="saveTopicButton">В библиотеку</button>
             <div id="generationStatus" class="muted small-text" role="status"></div>
           </div>
           <section id="topicIpa" class="card stack" hidden>
@@ -89,20 +84,23 @@
             <button type="button" id="copyTopicIpa">Скопировать слова темы</button>
             <button type="button" id="retryTopicIpa" hidden>Повторить загрузку</button>
           </section>
-          <p class="muted small-text side-note">Черновик сохраняется автоматически.<br>Можно вернуться к нему позже.</p>
+          <p class="muted small-text side-note">Ctrl / ⌘ + Enter создаёт сетку прямо из поля слов.</p>
         </aside>
         <div class="studio-canvas stack">
           <div class="canvas-toolbar row between wrap"><span class="eyebrow">ПОЛЕ 15 × 15</span><div class="row"><button id="revealButton" class="small" aria-pressed="false">Ответы</button><button id="editorPlayButton" class="small">Играть ↗</button></div></div>
           <div class="paper-board"><div class="row between paper-heading"><span id="canvasTitle">Новая тема</span><span class="muted small-text">НАЙДИТЕ СЛОВА</span></div><div class="grid-shell"><div id="constructorGrid" class="letter-grid" aria-label="Сетка конструктора 15 на 15"></div></div><div id="boardStats" class="muted small-text"></div></div>
-          <div class="canvas-words"><div class="row between"><h3>Слова на поле</h3><span id="placedSummary" class="muted small-text"></span></div><div id="constructorWords" class="chips gap"></div><p class="muted small-text gap">Выберите слово, чтобы увидеть его на сетке.</p></div>
+          <div class="canvas-words"><div class="row between"><h3>Слова на поле</h3><span id="placedSummary" class="muted small-text"></span></div><div id="constructorWords" class="chips gap"></div><p class="muted small-text gap">Нажмите на слово или букву, чтобы увидеть маршрут. Повторное нажатие на пересечении покажет следующее слово.</p></div>
         </div>
         <aside class="studio-inspector stack" aria-label="Проверка и настройки">
-          <div class="card stack"><div class="section-label"><span>02</span> Проверка качества</div><div id="qualitySummary" role="status"></div><div id="qualityDetails" class="stack"></div><button id="editorAuditButton" class="small">Проверить другую сетку ↗</button></div>
+          <div class="card stack"><div class="section-label"><span>02</span> Проверка качества</div><div id="qualitySummary" role="status"></div><div id="qualityDetails" class="stack"></div><button id="editorAuditButton" class="small">Проверить вручную ↗</button></div>
           <details class="card" open><summary>Настройки сетки</summary><div class="stack gap">
             <div class="settings-grid"><label class="check"><input id="dirH" type="checkbox" checked>Вправо</label><label class="check"><input id="dirV" type="checkbox" checked>Вниз</label><label class="check"><input id="dirD" type="checkbox" checked>Диагонали</label><label class="check"><input id="dirR" type="checkbox" checked>Обратно</label></div>
+            <p class="muted small-text" id="directionHint"></p>
             <label class="check"><input id="allowOverlap" type="checkbox" checked>Пересечения слов</label><label class="small-text" for="fillerMode">Свободные клетки</label><select id="fillerMode"><option value="freq">Частотные буквы</option><option value="uniform">Случайные буквы</option><option value="dots">Точки</option></select>
+            <p class="muted small-text" id="fillerHint"></p>
+            <button class="small" id="applyGridSettings" hidden>Перестроить сетку</button>
           </div></details>
-          <details class="card"><summary>История сетки <span id="historyCount" class="muted"></span></summary><p class="muted small-text gap">Последние 30 версий этого черновика на устройстве.</p><div id="historyList" class="stack gap"></div></details>
+          <details class="card"><summary>История сетки <span id="historyCount" class="muted"></span></summary><p class="muted small-text gap">До 30 версий на этом устройстве. Выберите версию для восстановления.</p><div id="historyList" class="stack gap"></div></details>
           <details class="card"><summary>Действия</summary><div class="stack gap"><button id="copyToFreeButton" hidden>Создать копию в свободном режиме</button><button id="clearButton" class="danger">Очистить сетку</button></div></details>
         </aside>
       </div>
@@ -150,10 +148,7 @@
           <!-- Блок быстрых действий книги -->
           <div class="book-actions-grid gap-small">
             <button id="generateAllBookGridsBtn" class="primary" type="button">Создать недостающие сетки</button>
-            <button id="regenerateBookButton" type="button">Пересоздать все…</button><button id="glossaryButton" type="button">Словарь книги</button><button id="bookExportButton" class="primary" type="button">Экспорт книги ↗</button><button hidden id="openBatchTypoModalBtn" class="primary" type="button"> Вся книга: SVG / 300 DPI (ZIP)</button>
-            <button hidden id="printFullBookBtn" class="success" type="button"> Печать книги (PDF)</button>
-            <button hidden id="exportBookXlsxBtn" type="button"> Экспорт в XLSX</button>
-            <button hidden id="exportBookJsonBtn" type="button"> Экспорт в JSON</button>
+            <button id="regenerateBookButton" type="button">Пересоздать все…</button><button id="glossaryButton" type="button">Словарь книги</button><button id="bookExportButton" class="primary" type="button">Экспорт книги ↗</button>
           </div>
         </div>
 
@@ -164,19 +159,33 @@
             <button id="openBatchImportBtn" class="small primary" type="button"> Добавить несколько тем</button>
           </div>
           <div class="fast-topic-grid gap-small">
-            <input id="fastTopicName" type="text" placeholder="Название темы (напр. Космос)" maxlength="120">
-            <input id="fastTopicWords" type="text" placeholder="Слова через запятую или пробел (ОРБИТА, ЗВЕЗДА...)">
+            <input id="fastTopicName" aria-label="Название темы" type="text" placeholder="Название темы" maxlength="120">
+            <input id="fastTopicWords" aria-label="Слова темы" maxlength="30000" type="text" placeholder="Слова через запятую или пробел">
             <button id="addFastTopicBtn" class="primary" type="button" style="white-space:nowrap;">+ Добавить</button>
           </div>
+          <p id="fastTopicHint" class="muted small-text" role="status" hidden></p>
         </div>
 
         <!-- Таблица тем книги -->
         <div class="card stack">
           <div class="row between wrap gap-small">
             <h3>Темы сборника (<span id="bookTopicsCount">0</span>)</h3>
-            <span class="muted small-text">Нажмите «Сетка» для перехода в конструктор</span>
+            <div class="topic-filters" id="topicFilters">
+              <input type="search" id="bookSearch" aria-label="Поиск темы или слова" placeholder="Тема или слово">
+              <select id="bookFilter" aria-label="Состояние сетки">
+                <option value="all">Все темы</option>
+                <option value="missing">Без сетки</option>
+                <option value="errors">С ошибками</option>
+                <option value="warnings">С замечаниями</option>
+                <option value="ready">Готовые</option>
+              </select>
+            </div>
           </div>
-
+          <p class="muted small-text" id="orderHint">Нажмите на номер темы или перетащите его, чтобы изменить порядок в книге и при экспорте.</p>
+          <div class="row wrap" id="bookListStatus" hidden>
+            <span class="muted small-text" role="status" id="bookResults"></span>
+            <button id="resetBookSearch" class="small">Сбросить фильтры</button>
+          </div>
           <div class="topics-table-wrap" style="overflow-x: auto;">
             <table class="topics-table">
               <thead>
@@ -184,8 +193,8 @@
                   <th style="width: 45px;">№</th>
                   <th>Название темы</th>
                   <th>Слова темы</th>
-                  <th style="width: 140px;">Размещено</th>
-                  <th style="width: 200px; text-align: right;">Действия</th>
+                  <th style="width: 140px;">Сетка</th>
+                  <th style="width: 240px; text-align: right;">Действия</th>
                 </tr>
               </thead>
               <tbody id="bookTopicsTableBody"></tbody>
@@ -199,7 +208,7 @@
       <div class="card">
         <button class="small" data-tab="constructor">← В конструктор</button><h2 class="gap">Проверка готовой сетки</h2>
         <p class="muted small-text">
-          Поиск всех вхождений по прямой в 8 направлениях и проверка возможных опечаток.
+          Вставьте поле или исправьте буквы прямо в сетке. «Найти тему» сравнит поле с библиотекой. Редактор изменится только после переноса.
         </p>
       </div>
 
@@ -210,7 +219,7 @@
               <label for="reverseRaw"><b>Матрица из 225 символов</b></label>
               <span id="reverseCount" class="badge">0 / 225</span>
             </div>
-            <textarea id="reverseRaw" rows="6" class="mono"
+            <textarea id="reverseRaw" maxlength="30000" rows="6" class="mono"
               placeholder="Вставьте строку или таблицу из Excel. Точка · обозначает пустую клетку."></textarea>
             <div id="reverseWarning" class="notice" hidden></div>
             <div class="actions">
@@ -221,7 +230,7 @@
 
           <div class="card stack">
             <label for="reverseWords"><b>Слова для проверки</b></label>
-            <textarea id="reverseWords" rows="5" class="mono"
+            <textarea id="reverseWords" maxlength="30000" rows="5" class="mono"
               placeholder="Слова через запятую или пробел"></textarea>
             <div class="actions">
               <button id="reverseScan" class="primary" type="button">Проверить слова</button>
@@ -271,7 +280,7 @@
           </div>
 
           <div class="card">
-            <div class="row between">
+            <div class="row between wrap">
               <h3>Результаты</h3>
               <span id="reverseSummary" class="muted small-text">Ожидание проверки</span>
             </div>
@@ -286,7 +295,7 @@
         <div class="row between wrap">
           <div>
             <button class="small" data-tab="constructor">← В конструктор</button><h2 id="playTitle" class="gap">Игра</h2>
-            <p class="muted small-text">Выделяйте слова мышью или пальцем в любом направлении.</p>
+            <p class="muted small-text">Проведите от первой буквы до последней или наоборот. На клавиатуре используйте стрелки и Enter для начала и конца слова.</p>
           </div>
           <div class="row wrap">
             <span id="playTimer" class="badge mono">00:00</span>
@@ -305,9 +314,9 @@
       <div class="play-layout">
         <div class="card">
           <div class="grid-shell">
-            <div id="playGrid" class="letter-grid" tabindex="0"></div>
+            <div id="playGrid" class="letter-grid" tabindex="0" aria-label="Игровое поле 15 на 15" aria-describedby="playStatus"></div>
           </div>
-          <p id="playStatus" class="muted small-text gap"></p>
+          <p id="playStatus" role="status" class="muted small-text gap"></p>
         </div>
 
         <div class="card stack">
@@ -322,7 +331,7 @@
         <div class="row between wrap">
           <div>
             <div class="eyebrow">СОХРАНЁННЫЕ ИДЕИ</div><h2>Библиотека</h2>
-            <p class="muted small-text">«Открыть» восстанавливает точный макет. «Слова» копирует список.</p>
+            <p class="muted small-text">«Открыть» загрузит тему в свободный черновик. Предыдущая версия останется в истории. Резервная копия включает все книги, библиотеку и черновик.</p>
           </div>
           <div class="actions">
             <button id="exportBackup" type="button"> Резервная копия JSON</button>
@@ -341,107 +350,63 @@
     </section>
   </main>
 
-<div hidden id="legacyExports"><button id="xlsxButton"></button><button id="tsvButton"></button><button id="rawButton"></button><button id="printButton"></button><button id="openTypoModalBtn"></button><input id="printAnswers" type="checkbox" checked></div>
   <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 
   <!-- Диалог типографского экспорта отдельной темы -->
   <dialog id="exportDialog" aria-labelledby="exportTitle">
-    <div class="row between"><div><div class="eyebrow">ГОТОВО К ПУБЛИКАЦИИ</div><h2 id="exportTitle">Экспорт</h2></div><button id="closeExportButton" aria-label="Закрыть экспорт">×</button></div>
+    <div class="row between"><div><div class="eyebrow">WORDVAULT / ЭКСПОРТ</div><h2 id="exportTitle">Экспорт</h2></div><button id="closeExportButton" aria-label="Закрыть экспорт">×</button></div>
     <div class="export-layout">
       <div class="stack export-options">
         <label for="exportFormat">Формат</label><select id="exportFormat"><option value="pdf">Печать / PDF · A4</option><option value="svg">SVG · вектор</option><option value="png">PNG · 300 DPI</option><option value="xlsx">Excel · XLSX</option><option value="tsv">Буфер обмена · Excel</option><option value="raw">Буфер обмена · 225 букв</option><option value="json">JSON · исходник</option></select>
         <label for="exportSheets">Страницы</label><select id="exportSheets"><option value="both">Задания и ответы</option><option value="puzzle">Только задания</option><option value="answers">Только ответы</option></select>
-        <div id="glossaryOption" hidden><label><input id="includeGlossary" type="checkbox" checked> Словарь в конце книги</label>
-        <p id="glossarySummary" class="small-text" role="status"></p><button id="previewGlossary" type="button">К словарю</button> <button id="editGlossary" type="button">Проверить слова</button></div>
-        <div id="exportQuality" class="notice" role="status"></div><p id="exportDescription" class="muted small-text"></p><button id="performExportButton" class="primary">Печать / PDF</button><div id="exportStatus" class="muted small-text" role="status"></div>
+        <div id="glossaryOption" hidden><label class="check"><input id="includeGlossary" type="checkbox" checked> Английский словарь в конце книги</label>
+        <p id="glossarySummary" class="small-text" role="status"></p><button id="previewGlossary" class="small" type="button">К словарю</button> <button id="editGlossary" class="small" type="button">Проверить слова</button></div>
+        <div id="exportQuality" class="notice" role="status"></div>
+        <button class="small" id="exportFix" hidden>К проверке</button>
+        <p id="exportDescription" class="muted small-text"></p><button id="performExportButton" class="primary">Печать / PDF</button><div id="exportStatus" class="muted small-text" role="status"></div>
       </div>
-      <div class="preview-column"><div class="row between wrap"><span class="eyebrow">ПРЕДПРОСМОТР</span><div class="row"><button id="previewPrev" class="small" aria-label="Предыдущая страница">←</button><span id="previewPageCount" class="small-text"></span><button id="previewNext" class="small" aria-label="Следующая страница">→</button></div></div><iframe id="printPreview" title="Предпросмотр страницы экспорта" sandbox=""></iframe></div>
+      <div class="preview-column"><div class="row between wrap"><span class="eyebrow">ПРЕДПРОСМОТР</span><div class="row"><button id="previewPrev" class="small" aria-label="Предыдущая страница">←</button><input id="previewPage" type="number" min="1" aria-label="Перейти на страницу" title="Введите номер страницы и нажмите Enter"><span id="previewTotal" class="small-text" aria-hidden="true"></span><span id="previewPageCount" class="visually-hidden" role="status"></span><button id="previewNext" class="small" aria-label="Следующая страница">→</button></div></div><iframe id="printPreview" title="Предпросмотр страницы экспорта" sandbox=""></iframe></div>
     </div>
   </dialog>
 
   <dialog id="glossaryDialog" aria-labelledby="glossaryHeading">
     <div class="row between"><h2 id="glossaryHeading">Словарь книги</h2><button id="closeGlossary" aria-label="Закрыть словарь">×</button></div>
-    <p class="small-text">Американский английский · IPA. Источник — <a href="https://github.com/open-dict-data/ipa-dict" target="_blank" rel="noopener">ipa-dict (CMUdict)</a>. Второй источник IPA и русских переводов — <a href="assets/lexicon/LICENSE.txt" target="_blank" rel="noopener">Wiktionary (через Kaikki)</a>. Выберите значение с учётом темы.</p>
+    <p class="muted small-text">Скопируются показанные строки с переводом и источником. «По теме» — подсказка. Подтвердите значение через «Уточнить».</p>
     <details id="glossaryScope"><summary id="glossaryScopeTitle">Темы книги</summary>
       <div class="row"><button id="selectAllGlossary">Выбрать все</button><button id="clearGlossary">Снять выбор</button></div>
       <div id="glossaryTopics"></div></details>
-    <label for="glossarySearch">Найти слово</label><input id="glossarySearch" type="search">
-    <label><input id="onlyMissing" type="checkbox"> Только без транскрипции</label>
-    <button id="findBookWords" type="button">Найти недостающие</button>
-    <p id="glossaryCount" role="status"></p><button id="copyGlossary" type="button" class="primary">Скопировать словарь</button>
+    <input id="glossarySearch" type="search" aria-label="Поиск в словаре" placeholder="Слово или перевод">
+    <div class="row wrap glossary-filters">
+      <label class="check"><input id="onlyMissing" type="checkbox"> Без транскрипции</label>
+      <label class="check"><input id="onlyUntranslated" type="checkbox"> Без перевода</label>
+      <button id="findBookWords" class="small" type="button">Найти недостающие</button>
+    </div>
+    <p id="glossaryCount" class="muted small-text" role="status"></p><button id="copyGlossary" type="button" class="primary">Скопировать словарь</button>
     <span id="copyGlossaryStatus" role="status"></span>
     <button id="retryBookIpa" type="button" hidden>Повторить загрузку</button><div id="glossaryList" class="ipa-list"></div>
     <details><summary>Свои транскрипции</summary>
-    <label for="glossaryCorrections">По одному слову на строку, например apple /ˈæpəl/. Можно вставить список целиком.</label>
+    <label for="glossaryCorrections">По одному слову на строку, например apple /ˈæpəl/. Эти записи действуют во всей книге. Чтобы вернуть автоматический вариант, удалите строку и сохраните правки.</label>
     <textarea id="glossaryCorrections" rows="5"></textarea><button id="saveGlossary">Сохранить правки</button>
     <p id="glossaryFeedback" role="status"></p></details>
+    <p class="small-text muted gap">Источники IPA (США) и переводов · <a href="https://github.com/open-dict-data/ipa-dict" target="_blank" rel="noopener">CMUdict</a> и <a href="assets/lexicon/LICENSE.txt" target="_blank" rel="noopener">Wiktionary / Kaikki</a></p>
   </dialog>
   <dialog id="senseDialog" aria-labelledby="senseHeading">
     <div class="row between"><h2 id="senseHeading"></h2><button id="closeSense" aria-label="Закрыть">×</button></div>
     <p id="senseContext"></p>
     <label for="senseChoices">Словарные значения</label><select id="senseChoices"></select>
-    <label for="senseRu">Перевод для этой темы</label><input id="senseRu" maxlength="120">
+    <label for="senseRu">Перевод для этой темы</label><input id="senseRu" type="text" maxlength="120">
     <label for="senseIpa">Американская транскрипция</label><select id="senseIpa"></select>
-    <p id="senseLinks"></p>
+    <p id="senseHint" class="muted small-text"></p><p id="senseLinks" class="small-text"></p>
     <div class="actions"><button id="saveSense" class="primary">Сохранить для темы</button></div>
   </dialog>
-  <dialog id="typoModal">
-    <h2>Типография: Вектор и 300 DPI</h2>
-    <p class="muted small-text">Экспорт для профессиональной вёрстки и полиграфии (InDesign, Illustrator, KDP, типографии).</p>
-
-    <div class="stack gap">
-      <div class="card subtle stack">
-        <b>1. Головоломка (задание для игрока)</b>
-        <p class="small-text muted">Чистая сетка, название и колонки слов с чекбоксами для вычеркивания.</p>
-        <div class="actions">
-          <button id="downloadPuzzleSvgBtn" class="primary small" type="button">Векторный SVG (задание)</button>
-          <button id="downloadPuzzlePngBtn" class="small" type="button">Растровый PNG (300 DPI)</button>
-        </div>
-      </div>
-
-      <div class="card subtle stack">
-        <b>2. Лист с решениями (ответы)</b>
-        <p class="small-text muted">Сетка с цветными полупрозрачными капсулами, осевыми пунктирными линиями и реестром координат.</p>
-        <div class="actions">
-          <button id="downloadAnswersSvgBtn" class="primary small" type="button">Векторный SVG (ответы)</button>
-          <button id="downloadAnswersPngBtn" class="small" type="button">Растровый PNG (300 DPI)</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="actions gap">
-      <button id="closeTypoModalBtn" type="button">Закрыть</button>
-    </div>
-  </dialog>
-
-  <!-- Диалог пакетного экспорта всей книги в ZIP -->
-  <dialog id="batchTypoModal">
-    <h2>Экспорт всей книги в ZIP</h2>
-    <p class="muted small-text">Генерация файлов для всех тем сборника в одном архиве.</p>
-
-    <div class="stack gap">
-      <div class="settings-grid">
-        <label class="check"><input id="batchIncludePuzzles" type="checkbox" checked> Задания</label>
-        <label class="check"><input id="batchIncludeAnswers" type="checkbox" checked> Ответы</label>
-        <label class="check"><input id="batchFormatSvg" type="checkbox" checked> Векторные SVG</label>
-        <label class="check"><input id="batchFormatPng" type="checkbox" checked> Растровые PNG (300 DPI)</label>
-      </div>
-
-      <div id="batchTypoProgressWrap" class="stack gap-small" hidden>
-        <div class="row between small-text">
-          <span id="batchTypoStatus">Подготовка архива…</span>
-          <span id="batchTypoPercent" class="mono">0%</span>
-        </div>
-        <div class="progress-bar-wrap">
-          <div id="batchTypoProgressFill" class="progress-bar-fill"></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="actions gap">
-      <button id="startBatchTypoBtn" class="primary" type="button"> Начать экспорт в ZIP</button>
-      <button id="closeBatchTypoModalBtn" type="button">Отмена</button>
-    </div>
+  <dialog id="moveDialog" aria-labelledby="moveTitle">
+    <form id="moveForm">
+      <h2 id="moveTitle">Переместить тему</h2>
+      <p id="moveTopicName"></p>
+      <label for="movePosition" id="moveLabel">Новый номер</label>
+      <input id="movePosition" type="number" min="1" required step="1" inputmode="numeric">
+      <div class="actions"><button type="submit" class="primary">Переместить</button><button type="button" id="moveCancel">Отмена</button></div>
+    </form>
   </dialog>
 
   <!-- Диалог создания/редактирования книги -->
@@ -457,7 +422,8 @@
         <input id="bookModalAuthor" type="text" maxlength="100" placeholder="WordVault Studio" class="gap-small">
       </div>
 
-      <h3>Глобальные настройки правил для сеток книги</h3>
+      <div><h3>Правила по умолчанию</h3>
+      <p class="small-text muted">Индивидуальные настройки тем сохранятся. Уже созданные сетки можно перестроить в конструкторе.</p></div>
       <div class="settings-grid">
         <label class="check"><input id="bookDirH" type="checkbox" checked> Горизонталь →</label>
         <label class="check"><input id="bookDirV" type="checkbox" checked> Вертикаль ↓</label>
@@ -480,6 +446,7 @@
       </label>
     </div>
     <div class="actions">
+      <span id="bookRuleError" class="error-text small-text" role="status" hidden>Выберите хотя бы одно основное направление.</span>
       <button id="bookModalSave" class="primary" type="button">Сохранить книгу</button>
       <button id="bookModalCancel" type="button">Отмена</button>
     </div>
@@ -495,12 +462,12 @@
     <div class="row between wrap gap-small">
       <label class="check" style="margin: 0;">
         <input id="batchAutoSplit" type="checkbox" checked>
-        <span>Делить темы более 25 слов на части (Часть 1, 2)</span>
+        <span>Делить длинные темы на части по 20 слов</span>
       </label>
-      <span class="small-text muted">Для сетки 15×15: 12–22 слова</span>
+      <span class="small-text muted">Начните каждую тему со строки «# Название»</span>
     </div>
 
-    <textarea id="batchImportText" rows="8" class="mono gap-small" placeholder="# Космос
+    <textarea id="batchImportText" aria-label="Названия тем и слова для импорта" rows="8" class="mono gap-small" placeholder="# Космос
 
 ПЛАНЕТА, ЗВЕЗДА, ОРБИТА, КОМЕТА, СПУТНИК, АСТЕРОИД, ГАЛАКТИКА
 
@@ -516,6 +483,7 @@
       <span class="small-text muted">Живой предпросмотр:</span>
     </div>
 
+    <div id="batchWarnings" class="notice gap-small" hidden></div>
     <div id="batchPreviewList" class="batch-preview-box gap-small"></div>
 
     <div class="actions">
@@ -538,8 +506,8 @@
 
   <dialog id="syncDialog">
     <h2>Синхронизация устройств</h2>
-    <p>Откройте этот сайт на обоих устройствах и войдите под <b>одним email и паролем</b> для вашей базы. Книги, сетки, черновик и игровой прогресс сохраняются автоматически. Перед сменой устройства дождитесь «Облако: сохранено ».</p>
-    <p class="small-text">Перенос со старого сайта: там скачайте резервную копию JSON, здесь импортируйте её в разделе «Каталог». Достаточно одного импорта.</p>
+    <p>Откройте этот сайт на обоих устройствах и войдите под <b>одним email и паролем</b> для вашей базы. Книги, сетки, черновик и игровой прогресс сохраняются автоматически. Перед сменой устройства дождитесь «Облако: сохранено».</p>
+    <p class="small-text">Чтобы перенести данные вручную, скачайте резервную копию JSON в библиотеке и один раз импортируйте её там же на другом устройстве.</p>
     <p id="syncError" role="status"></p>
     <p id="cloudAccount">Вход не выполнен</p>
     <form id="cloudLoginForm" class="card subtle">
@@ -565,7 +533,7 @@
   <dialog id="syncConflict">
     <h2>Изменения на двух устройствах</h2>
     <p>На этом устройстве и в облаке есть разные изменения. Автоматическая перезапись остановлена. Скачайте обе копии, если хотите сохранить их отдельно, затем выберите, с какой продолжить.</p>
-    <p class="small-text">Выбор относится ко всем книгам, каталогу, текущей сетке и игре. Перед заменой обе альтернативы сохраняются в страховочной копии этого браузера. Также можно скачать их кнопками выше.</p>
+    <p class="small-text">Выбор относится ко всем книгам, библиотеке, текущей сетке и игре. Перед заменой обе альтернативы сохраняются в страховочной копии этого браузера. Также можно скачать их отдельно.</p>
     <div class="actions"><button id="syncConflictBackup">Скачать местную копию</button><button id="syncCloudBackup">Скачать облачную копию</button></div>
     <div class="actions"><button id="syncUseCloud" class="primary">Продолжить с облачной</button><button id="syncUseLocal">Сохранить местную в облако</button></div>
   </dialog>
@@ -587,9 +555,9 @@
   </dialog>
 
   <script defer src="assets/studio-core.js"></script>
-  <script defer src="assets/print-layout.js"></script>
+  <script defer src="assets/print-layout.js?v=20261213"></script>
   <script defer src="assets/topic-dictionary.js"></script>
-  <script defer src="assets/app.js"></script>
+  <script defer src="assets/app.js?v=20261213"></script>
 
 </body>
 </html>

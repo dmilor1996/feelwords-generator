@@ -22,7 +22,7 @@ function launch({failLetterOnce=''}={}){
     stateChanged = () => {renderBooks();renderTopics();};
     window.__studio = {emptyBoard,commitBoard,openTopicInConstructor,switchTab,autoSaveMetaOnly,moveHistory,
       generateAllBookGrids,boardQuality,parseWords,findOccurrences,validCells,openExport,renderExport,exportData,
-      performExport, newGame, exportBookXLSX,
+      performExport, newGame, exportBookXLSX, openBook, importBackup, withPrintDensity,
       getGame:()=>game, state:()=>state, current:()=>currentBoardEntity().value,
       setGenerator:fn=>generateGrid=fn, attachBook:(book)=>state.books[book.id]=book,
       copyText,parseBatchInput,renderAnswerPaths,createTypographySVG,setAnswers:v=>{showAnswers=v;renderConstructor()},
@@ -417,4 +417,186 @@ test('failed lexical shard can be retried and an unconfirmed sense never passes 
   $('saveSense').click();$('closeGlossary').click();api.renderExport();
   assert.equal($('performExportButton').disabled,false);
   $('previewGlossary').click();assert.match($('printPreview').srcdoc,/би́та/);
+});
+
+test('pause blocks keyboard selection, restart resets the same puzzle and a new version loads separately',async()=>{
+  const {api,$,window}=launch();
+  api.commitBoard(board(api,'Питомцы','КОТ'));
+  $('editorPlayButton').click();
+  function solve(){
+    for(const key of ['Enter','ArrowRight','ArrowRight','Enter']){
+      const event = new window.Event('keydown');
+      event.key=key;
+      $('playGrid').dispatchEvent(event);
+    }
+  }
+  $('playPause').click();
+  assert.equal(api.getGame().manualPaused,true);
+  solve();
+  assert.equal(api.getGame().completed,false);
+  $('playPause').click();
+  solve();
+  assert.equal(api.getGame().completed,true);
+  assert.ok($('victoryDialog').hasAttribute('open'));
+  $('victoryClose').click();
+  api.commitBoard(board(api,'Птицы','СОВА'));
+  await $('playRestart').onclick();
+  assert.equal(api.getGame().board.name,'Питомцы');
+  assert.equal(api.getGame().completed,false);
+  assert.equal($('playCounter').textContent,'0 / 1');
+  await $('playLoadNew').onclick();
+  assert.equal(api.getGame().board.name,'Птицы');
+  assert.ok($('playNewBoard').hidden);
+});
+
+test('book filters use the edited list, moving a filtered topic reorders every export without changing grids',async()=>{
+  const {api,$,window}=launch();
+  const b=book(api);
+  api.attachBook(b);
+  api.openTopicInConstructor(b.id,0);
+  $('wordsInput').value='НЕБО';
+  api.autoSaveMetaOnly();
+  $('backToBookBtn').click();
+  const rows=$('bookTopicsTableBody').children;
+  assert.equal(rows[0].querySelector('.col-words').textContent,'НЕБО');
+  assert.equal(rows[0].dataset.status,'errors');
+  assert.equal(rows[1].dataset.status,'ready');
+  $('bookSearch').value='небо';
+  $('bookSearch').oninput();
+  assert.ok(!rows[0].hidden && rows[1].hidden);
+  const topic=b.topics[0],before=JSON.stringify(topic);
+  rows[0].querySelector('.order-button').click();
+  $('movePosition').value='2';
+  $('moveForm').onsubmit(new window.Event('submit'));
+  assert.strictEqual(b.topics[1],topic);
+  assert.equal(JSON.stringify(topic),before);
+  $('resetBookSearch').click();
+  api.openExport('book');
+  assert.deepEqual(Array.from(api.exportData().boards,x=>x.id),['topic-b','topic-a']);
+  assert.equal($('exportFix').textContent,'К теме № 2 →');
+  $('exportFix').click();
+  assert.equal(api.current().raw,'НЕБО');
+  assert.equal(api.current().words[0],'ЛУНА');
+});
+
+test('export does not auto-generate a missing grid when navigating to a problem',()=>{
+  const {api,$}=launch();
+  const b=book(api);
+  b.topics[1].grid=null;b.topics[1].placements=[];
+  api.attachBook(b);
+  api.openBook(b.id);
+  let calls=0;
+  api.setGenerator(async()=>{calls++;});
+  api.openExport('book');
+  $('exportFix').click();
+  assert.equal(calls,0);
+  assert.equal(api.current().name,'Вторая');
+  assert.equal(b.topics[1].grid,null);
+});
+
+test('cleared input stays empty across book navigation and cannot overwrite a saved grid',()=>{
+  const {api,$}=launch();
+  const b=book(api);
+  api.attachBook(b);
+  api.openTopicInConstructor(b.id,0);
+  $('saveTopicButton').click();
+  const original=JSON.stringify(api.state().topics);
+  $('wordsInput').value='ПЛАНЕТА';api.autoSaveMetaOnly();
+  $('saveTopicButton').click();
+  assert.equal(JSON.stringify(api.state().topics),original);
+  assert.ok($('editorPlayButton').disabled);
+  $('wordsInput').value='';api.autoSaveMetaOnly();
+  api.openTopicInConstructor(b.id,1);
+  api.openTopicInConstructor(b.id,0);
+  assert.equal($('wordsInput').value,'');
+  assert.equal(api.boardQuality(api.current()).ready,false);
+});
+
+test('import validates every topic before changing any data and preserves duplicate books as copies',async()=>{
+  const {api}=launch();
+  const b=book(api);api.attachBook(b);
+  const snapshot=JSON.stringify(api.state());
+  const file=data=>({text:async()=>JSON.stringify(data)});
+  await api.importBackup(file({topics:[{name:'OK',words:['CAT']},{name:'bad',words:['DOG'],board:{grid:[]}}]}));
+  assert.equal(JSON.stringify(api.state()),snapshot);
+  await api.importBackup(file({format:'WordVaultBackup',version:4,state:api.state()}));
+  assert.equal(Object.keys(api.state().books).length,2);
+  assert.strictEqual(api.state().books[b.id],b);
+});
+
+test('mass import uses latest text even while preview is pending and reports skipped words',()=>{
+  const {api,$,window}=launch();
+  const b=book(api);api.attachBook(b);api.openBook(b.id);
+  $('openBatchImportBtn').click();
+  $('batchSampleBtn').click();
+  $('batchImportText').value='Птицы:\nСОВА, ОРЁЛ, СОВА, Я';
+  $('batchImportText').dispatchEvent(new window.Event('input'));
+  $('batchImportApply').click();
+  assert.equal(b.topics.length,3);
+  assert.equal(b.topics[2].name,'Птицы');
+  assert.deepEqual(Array.from(b.topics[2].words),['СОВА','ОРЕЛ']);
+  assert.match($('batchWarnings').textContent,/повторов/);
+  assert.match($('batchWarnings').textContent,/пропущено/);
+});
+
+test('glossary can find missing translations and search Russian text even without an accent',async()=>{
+  const {api,$}=launch();
+  const b=book(api);
+  b.topics=[board(api,'Дом','CAT'),board(api,'Звери','BAT')];
+  b.topics[0].wordNotes={theme:'Дом',words:{cat:{ru:'ко́т'}}};
+  api.attachBook(b);api.openBook(b.id);
+  $('glossaryButton').click();
+  await waitFor(()=>$('glossaryList').textContent.includes('ко́т')&&!$('copyGlossary').disabled);
+  $('onlyUntranslated').checked=true;$('onlyUntranslated').onchange();
+  assert.doesNotMatch($('glossaryList').textContent,/ко́т/);
+  assert.match($('glossaryList').textContent,/bat/);
+  $('onlyUntranslated').checked=false;$('onlyUntranslated').onchange();
+  $('glossarySearch').value='КОТ';$('glossarySearch').oninput();
+  $('glossaryList').querySelector('button').click();
+  assert.equal($('senseHeading').textContent,'cat');
+  assert.equal($('senseRu').value,'ко́т');
+});
+
+test('blocked popup reports an actionable error and page jump stays in range',async()=>{
+  const {api,$,window}=launch();
+  api.commitBoard(board(api));
+  api.openExport();
+  $('previewPage').value='200';
+  $('previewPage').onchange();
+  assert.equal($('previewPageCount').textContent,'2 / 2');
+  assert.match($('printPreview').srcdoc,/ОТВЕТЫ/);
+  window.open=()=>null;
+  await api.performExport();
+  assert.match($('exportStatus').textContent,/заблокировал/);
+  assert.equal($('performExportButton').disabled,false);
+});
+
+test('PNG output contains a single 300 dpi physical pixel density chunk',async()=>{
+  const {api}=launch();
+  const original=new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')]);
+  const first=await api.withPrintDensity(original);
+  const bytes=Buffer.from(await (await api.withPrintDensity(first)).arrayBuffer());
+  const pos=bytes.indexOf('pHYs');
+  assert.ok(pos>0);
+  assert.equal(bytes.lastIndexOf('pHYs'),pos);
+  assert.equal(bytes.readUInt32BE(pos+4),11811);
+  assert.equal(bytes.readUInt32BE(pos+8),11811);
+  assert.equal(bytes[pos+12],1);
+});
+
+test('long entries reserve space on A4 and the contents preserve correct page numbers',()=>{
+  const {api}=launch();
+  const title='Длинная тема '.repeat(9).trim();
+  const boards=Array.from({length:24},()=>board(api,title));
+  const glossary=Array.from({length:16},(_,i)=>[
+    'term'+i,'/'+ 'a'.repeat(110) +'/', 'Ручная запись',
+    {english:true,ru:'а'.repeat(120),disambiguate:true,topics:[boards[0]]}
+  ]);
+  const pages=StudioPrint.pages({title,book:true,boards,glossary});
+  const contents=pages.filter(p=>p.includes('class="toc"'));
+  const dictionary=pages.filter(p=>p.includes('class="glossary"'));
+  assert.ok(contents.length>1 && dictionary.length>1);
+  assert.match(contents[0],new RegExp('<span>'+(2+contents.length)+'</span>'));
+  assert.equal(dictionary.join('').match(/class="entry"/g).length,16);
+  assert.equal(pages.length,1+contents.length+48+dictionary.length);
 });
