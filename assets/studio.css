@@ -190,3 +190,12 @@ main{padding:20px 32px 60px}.stack{gap:16px}.card{background:var(--panel);border
 @media (min-width:1151px) {
   #applyGridSettings { display:none }
 }
+
+.print-option { grid-column:1/-1; display:grid; gap:6px }
+.print-option[hidden], .print-history button[hidden] { display:none }
+.print-history { display:flex; flex-wrap:wrap; gap:4px }
+.print-history:empty { display:none }
+#printOrderDialog { width:min(530px,94vw); max-height:90dvh; overflow:auto }
+#printOrderDialog textarea, #printOrderDialog select { display:block; width:100%; margin:5px 0 12px }
+#printOrderDialog textarea { min-height:150px; max-height:40dvh; line-height:1.55; resize:vertical }
+#printOrderFeedback { white-space:pre-line }

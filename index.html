@@ -10,8 +10,8 @@
   <script defer src="https://www.gstatic.com/firebasejs/13.0.0/firebase-auth-compat.js"></script>
   <script defer src="https://www.gstatic.com/firebasejs/13.0.0/firebase-firestore-compat.js"></script>
 
-  <link rel="stylesheet" href="assets/base.css?v=20261213">
-  <link rel="stylesheet" href="assets/studio.css?v=20261213">
+  <link rel="stylesheet" href="assets/base.css?v=20261214">
+  <link rel="stylesheet" href="assets/studio.css?v=20261214">
 </head>
 
 <body>
@@ -359,6 +359,16 @@
       <div class="stack export-options">
         <label for="exportFormat">Формат</label><select id="exportFormat"><option value="pdf">Печать / PDF · A4</option><option value="svg">SVG · вектор</option><option value="png">PNG · 300 DPI</option><option value="xlsx">Excel · XLSX</option><option value="tsv">Буфер обмена · Excel</option><option value="raw">Буфер обмена · 225 букв</option><option value="json">JSON · исходник</option></select>
         <label for="exportSheets">Страницы</label><select id="exportSheets"><option value="both">Задания и ответы</option><option value="puzzle">Только задания</option><option value="answers">Только ответы</option></select>
+        <div id="printTopicsOption" class="print-option" hidden>
+          <button id="editPrintOrder" type="button">Темы для печати</button>
+          <span id="printOrderSummary" class="small-text"></span>
+          <div class="print-history"><button id="undoPrintOrder" type="button" class="small">Отменить список</button><button id="redoPrintOrder" type="button" class="small">Повторить список</button></div>
+        </div>
+        <div id="answerLayoutOption" class="print-option" hidden>
+          <label for="answerLayout">Макет ответов</label>
+          <select id="answerLayout"><option value="four">4 на странице · полоски</option><option value="single">1 на странице · координаты</option></select>
+          <div class="print-history"><button id="undoAnswerLayout" type="button" class="small">Отменить макет</button><button id="redoAnswerLayout" type="button" class="small">Повторить макет</button></div>
+        </div>
         <div id="glossaryOption" hidden><label class="check"><input id="includeGlossary" type="checkbox" checked> Английский словарь в конце книги</label>
         <p id="glossarySummary" class="small-text" role="status"></p><button id="previewGlossary" class="small" type="button">К словарю</button> <button id="editGlossary" class="small" type="button">Проверить слова</button></div>
         <div id="exportQuality" class="notice" role="status"></div>
@@ -367,6 +377,17 @@
       </div>
       <div class="preview-column"><div class="row between wrap"><span class="eyebrow">ПРЕДПРОСМОТР</span><div class="row"><button id="previewPrev" class="small" aria-label="Предыдущая страница">←</button><input id="previewPage" type="number" min="1" aria-label="Перейти на страницу" title="Введите номер страницы и нажмите Enter"><span id="previewTotal" class="small-text" aria-hidden="true"></span><span id="previewPageCount" class="visually-hidden" role="status"></span><button id="previewNext" class="small" aria-label="Следующая страница">→</button></div></div><iframe id="printPreview" title="Предпросмотр страницы экспорта" sandbox=""></iframe></div>
     </div>
+  </dialog>
+
+  <dialog id="printOrderDialog" aria-labelledby="printOrderTitle">
+    <div class="row between"><h2 id="printOrderTitle">Темы для печати</h2><button id="cancelPrintOrder" type="button" aria-label="Закрыть список">×</button></div>
+    <p class="small-text">Вставьте названия из оглавления по одному на строку. Можно вставить нумерованный список. В печать войдут только эти темы.</p>
+    <div class="row between"><label for="printOrderText">Порядок тем</label><button id="loadPrintList" type="button" class="small">Открыть список .txt</button></div>
+    <input id="printListFile" type="file" accept=".txt,text/plain" hidden>
+    <textarea id="printOrderText" rows="12" spellcheck="false" placeholder="Mythical Creatures&#10;Dinosaurs"></textarea>
+    <label for="appendPrintTopic">Добавить тему из книги</label><select id="appendPrintTopic"></select>
+    <p id="printOrderFeedback" class="small-text" aria-live="polite"></p>
+    <div class="actions"><button id="allPrintTopics" type="button">Все темы по порядку книги</button><button id="applyPrintOrder" class="primary" type="button">Применить</button></div>
   </dialog>
 
   <dialog id="glossaryDialog" aria-labelledby="glossaryHeading">
@@ -555,9 +576,9 @@
   </dialog>
 
   <script defer src="assets/studio-core.js"></script>
-  <script defer src="assets/print-layout.js?v=20261213"></script>
+  <script defer src="assets/print-layout.js?v=20261214"></script>
   <script defer src="assets/topic-dictionary.js"></script>
-  <script defer src="assets/app.js?v=20261213"></script>
+  <script defer src="assets/app.js?v=20261214"></script>
 
 </body>
 </html>

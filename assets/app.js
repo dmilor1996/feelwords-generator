@@ -3379,16 +3379,102 @@
       $('glossaryFeedback').textContent='Правки сохранены в книге.';
       if($('exportDialog').hasAttribute('open'))renderExport();
     }
+    // Print choices live on this device, outside the synchronized book and its grid history.
+    const printMemory=new Map();
+    const unsavedPrintKeys=new Set();
+    const defaultPrint={order:null,layout:'four'};
+    function printKey(field){return 'wv_print_v1:'+activeBookId+':'+field;}
+    function printHistory(field){
+      const key=printKey(field);
+      if(unsavedPrintKeys.has(key))return printMemory.get(key);
+      try{
+        const saved=JSON.parse(window.localStorage.getItem(key));
+        const valid=v=>field==='order'?(v===null || Array.isArray(v)&&v.length>0&&v.every(id=>typeof id==='string')):['single','four'].includes(v);
+        if(saved && Array.isArray(saved.values) && saved.values.every(valid) && Number.isInteger(saved.index) && saved.index>=0 && saved.index<saved.values.length)return saved;
+      }catch{}
+      return printMemory.get(key)||{values:[defaultPrint[field]],index:0};
+    }
+    function printValue(field){
+      const history=printHistory(field);
+      return history.values[history.index];
+    }
+    function changePrint(field,value,step=0){
+      const history=printHistory(field);
+      if(step){
+        const next=history.index+step;
+        if(next<0||next>=history.values.length)return;
+        history.index=next;
+      }else{
+        if(JSON.stringify(history.values[history.index])===JSON.stringify(value))return;
+        history.values=history.values.slice(0,history.index+1).concat([value]).slice(-30);
+        history.index=history.values.length-1;
+      }
+      const key=printKey(field);
+      printMemory.set(key,history);
+      try{window.localStorage.setItem(key,JSON.stringify(history));unsavedPrintKeys.delete(key);}
+      catch{unsavedPrintKeys.add(key);toast('Настройка печати сохранена только до закрытия вкладки.');}
+      exportPage=0;
+      $('exportStatus').textContent='';
+      renderExport();
+    }
+    function renderPrintControls(data,format,sheets){
+      const bookPdf=data.book&&format==='pdf';
+      $('printTopicsOption').hidden=!bookPdf;
+      $('answerLayoutOption').hidden=!bookPdf||sheets==='puzzle';
+      if(!bookPdf)return;
+      const total=state.books[activeBookId].topics.length;
+      $('printOrderSummary').textContent=data.missingTopics?'В списке есть удалённые темы. Измените список.':
+        printValue('order')?`Выбрано: ${data.boards.length} из ${total} · свой порядок`:`Все темы: ${total} · по порядку книги`;
+      $('answerLayout').value=data.answerLayout;
+      for(const [field,undo,redo] of [['order','undoPrintOrder','redoPrintOrder'],['layout','undoAnswerLayout','redoAnswerLayout']]){
+        const h=printHistory(field);
+        $(undo).hidden=h.index===0;
+        $(redo).hidden=h.index===h.values.length-1;
+      }
+    }
+    let editingPrintBook=null, followBookOrder=false;
+    function checkPrintDraft(){
+      const book=state.books[editingPrintBook];
+      if(!book)return null;
+      const result=StudioPrint.parsePrintOrder($('printOrderText').value,book.topics);
+      $('printOrderFeedback').textContent=result.error||`К печати: ${result.ids.length} из ${book.topics.length}. Порядок сохраняется на этом устройстве.`;
+      $('applyPrintOrder').disabled=Boolean(result.error);
+      return result;
+    }
+    function openPrintOrder(){
+      const book=state.books[activeBookId],labels=StudioPrint.orderLabels(book.topics);
+      editingPrintBook=activeBookId;
+      const ids=printValue('order');
+      followBookOrder=ids===null;
+      const labelById=new Map(book.topics.map((topic,i)=>[topic.id,labels[i]]));
+      $('printOrderText').value=(ids?ids.map(id=>labelById.get(id)||'⟨Удалённая тема⟩'):labels).join('\n');
+      const select=$('appendPrintTopic');
+      select.replaceChildren(node('option','','Выберите тему…'));
+      select.firstChild.value='';
+      labels.forEach((label,i)=>{
+        const option=node('option','',`${i+1}. ${book.topics[i].name}`);
+        option.value=String(i);select.append(option);
+      });
+      checkPrintDraft();
+      $('printOrderDialog').showModal();
+    }
     function exportData() {
       if(exportScope==='book'){
         const book=state.books[activeBookId];
-        return {title:book?.title||'Книга',author:book?.author||'',book:true,boards:(book?.topics||[]).map(t=>({...clone(t),settings:clone(t.settings||book.settings),grid:t.grid||Array(CELLS).fill('·')}))};
+        const all=book?.topics||[], pdf=$('exportFormat').value==='pdf';
+        const ids=pdf?printValue('order'):null;
+        const byId=new Map(all.map(t=>[t.id,t]));
+        const topics=ids?ids.map(id=>byId.get(id)).filter(Boolean):all;
+        return {title:book?.title||'Книга',author:book?.author||'',book:true,
+          missingTopics:Boolean(ids && topics.length!==ids.length),
+          answerLayout:pdf?printValue('layout'):'single',
+          boards:topics.map(t=>({...clone(t),settings:clone(t.settings||book.settings),grid:t.grid||Array(CELLS).fill('·')}))};
       }
       const board=clone(currentBoardEntity().value);
       return {title:board.name,book:false,boards:[board]};
     }
-    function englishGlossary() {
-      return glossaryRows(state.books[activeBookId]).filter(row=>row[3].english);
+    function englishGlossary(boards) {
+      return glossaryRows(state.books[activeBookId],boards).filter(row=>row[3].english);
     }
 
     function openExport(scope='board') {
@@ -3417,11 +3503,12 @@
     }
     function renderExport() {
       const data=exportData(),format=$('exportFormat').value,sheets=$('exportSheets').value;
-      const showGlossary=data.book&&format==='pdf'&&data.boards.some(b=>b.words.some(w=>/^[a-z]+$/i.test(w)));
+      renderPrintControls(data,format,sheets);
+      const showGlossary=data.book&&format==='pdf'&&sheets!=='answers'&&data.boards.some(b=>b.words.some(w=>/^[a-z]+$/i.test(w)));
       $('glossaryOption').hidden=!showGlossary;
       if(showGlossary&&$('includeGlossary').checked){
         if(!glossaryError)loadPronunciations();
-        data.glossary=englishGlossary();
+        data.glossary=englishGlossary(data.boards);
       }
       const missing=data.glossary?.filter(r=>!r[1]).length||0;
       const untranslated=data.glossary?.filter(r=>r[3].english&&!r[3].ru).length||0;
@@ -3440,8 +3527,8 @@
       const issue=checks[first]?.issues.find(i=>i.level==='error')||checks[first]?.issues[0];
       const detail=first<0?'':`${data.book?'№ '+(first+1)+' · '+data.boards[first].name+' — ':''}${issue.title}.`;
       const quality=$('exportQuality');
-      quality.dataset.state=errors||!checks.length?'error':warnings?'warn':'ok';
-      quality.textContent=!checks.length?'В книге пока нет тем.':errors?
+      quality.dataset.state=errors||data.missingTopics||!checks.length?'error':warnings?'warn':'ok';
+      quality.textContent=data.missingTopics?'Откройте «Темы для печати» и замените или уберите удалённые темы.':!checks.length?'В книге пока нет тем.':errors?
         `Не готово сеток: ${errors} из ${checks.length}. ${detail} JSON доступен всегда.`:
         warnings?`Замечаний по сеткам: ${warnings}. ${detail}`:'Все слова и ответы на месте.';
       const fix=$('exportFix');
@@ -3449,11 +3536,14 @@
       fix.textContent=data.book?'К теме № '+(first+1)+' →':'К проверке →';
       fix.onclick=()=>{
         $('exportDialog').close();
-        if(data.book) openTopicInConstructor(activeBookId,first,{autoGenerate:false});
+        if(data.book){
+          const idx=state.books[activeBookId].topics.findIndex(topic=>topic.id===data.boards[first].id);
+          if(idx>=0)openTopicInConstructor(activeBookId,idx,{autoGenerate:false});
+        }
         setMobilePanel('settings');
         document.querySelector('.studio-inspector')?.scrollIntoView?.({block:'center'});
       };
-      $('performExportButton').disabled=exporting||Boolean(data.glossary&&(!pronunciations||missing||untranslated))||((errors>0||!data.boards.length)&&format!=='json');
+      $('performExportButton').disabled=exporting||data.missingTopics||Boolean(data.glossary&&(!pronunciations||missing||untranslated))||((errors>0||!data.boards.length)&&format!=='json');
       const labels={pdf:'Печать / PDF',svg:data.book||sheets==='both'?'Скачать SVG · ZIP':'Скачать SVG',png:data.book||sheets==='both'?'Скачать PNG · ZIP':'Скачать PNG',xlsx:'Скачать XLSX',tsv:'Копировать для Excel',raw:'Копировать 225 букв',json:'Скачать JSON'};
       $('performExportButton').textContent=labels[format];
       $('exportSheets').disabled=['xlsx','tsv','raw','json'].includes(format);
@@ -3461,7 +3551,9 @@
         format==='svg'||format==='png'?'Несколько листов сохраняются в ZIP.'+(format==='png'?' Ширина PNG — 2480 пикселей при 300 DPI.':''):
         format==='json'?(data.book?'Для восстановления откройте «Импорт книги» в проектах.':'Откройте файл через «Импорт JSON» в библиотеке.'):'В предпросмотре показана печатная версия.';
       const vector=['svg','png'].includes(format);
-      if(vector){
+      if(data.missingTopics){
+        exportPages=[];
+      }else if(vector){
         // Defer SVG creation until the page is visible.
         exportPages=[];
         for(const board of data.boards){
@@ -3507,9 +3599,9 @@
     async function performExport() {
       if(exporting)return;
       const data=exportData(),format=$('exportFormat').value,sheets=$('exportSheets').value;
-      if(format!=='json'&&(!data.boards.length||data.boards.some(b=>!boardQuality(b).ready))){renderExport();return;}
+      if(format!=='json'&&(data.missingTopics||!data.boards.length||data.boards.some(b=>!boardQuality(b).ready))){renderExport();return;}
       if(format==='pdf'&&data.book&&!$('glossaryOption').hidden&&$('includeGlossary').checked){
-        data.glossary=englishGlossary();
+        data.glossary=englishGlossary(data.boards);
         if(!pronunciations||data.glossary.some(row=>!row[1]||(row[3].english&&!row[3].ru))){renderExport();return;}
       }
       exporting=true;$('performExportButton').disabled=true;$('exportStatus').textContent='Подготовка…';
@@ -3630,6 +3722,53 @@
         if(first>=0)showExportPage(first);
         $('printPreview').scrollIntoView?.({block:'nearest'});
       };
+      window.addEventListener('storage',event=>{
+        if(exportScope==='book' && $('exportDialog').open &&
+           [printKey('order'),printKey('layout')].includes(event.key)){
+          exportPage=0;renderExport();
+        }
+      });
+      $('editPrintOrder').onclick=openPrintOrder;
+      $('loadPrintList').onclick=()=>$('printListFile').click();
+      $('printListFile').onchange=async event=>{
+        const file=event.target.files[0], bookId=editingPrintBook;
+        event.target.value='';
+        if(!file)return;
+        try{
+          if(file.size>200000)throw Error('Список слишком большой.');
+          const text=await file.text();
+          if(editingPrintBook!==bookId||!$('printOrderDialog').open)return;
+          $('printOrderText').value=text;
+          followBookOrder=false;checkPrintDraft();
+        }catch(error){$('printOrderFeedback').textContent=error.message;}
+      };
+      $('printOrderText').oninput=()=>{followBookOrder=false;checkPrintDraft();};
+      $('appendPrintTopic').onchange=()=>{
+        const select=$('appendPrintTopic');
+        if(select.value==='')return;
+        const label=StudioPrint.orderLabels(state.books[editingPrintBook].topics)[Number(select.value)];
+        const field=$('printOrderText');
+        field.value=[field.value.trim(),label].filter(Boolean).join('\n');
+        select.value='';followBookOrder=false;checkPrintDraft();
+        field.scrollTop=field.scrollHeight;
+      };
+      $('allPrintTopics').onclick=()=>{
+        $('printOrderText').value=StudioPrint.orderLabels(state.books[editingPrintBook].topics).join('\n');
+        followBookOrder=true;checkPrintDraft();
+      };
+      $('applyPrintOrder').onclick=()=>{
+        if(editingPrintBook!==activeBookId)return;
+        const result=checkPrintDraft();
+        if(!result?.ids)return;
+        changePrint('order',followBookOrder?null:result.ids);
+        $('printOrderDialog').close();
+      };
+      $('cancelPrintOrder').onclick=()=>$('printOrderDialog').close();
+      $('undoPrintOrder').onclick=()=>changePrint('order',null,-1);
+      $('redoPrintOrder').onclick=()=>changePrint('order',null,1);
+      $('answerLayout').onchange=()=>changePrint('layout',$('answerLayout').value);
+      $('undoAnswerLayout').onclick=()=>changePrint('layout',null,-1);
+      $('redoAnswerLayout').onclick=()=>changePrint('layout',null,1);
       $('bookExportButton').addEventListener('click',()=>openExport('book'));
       $('closeExportButton').addEventListener('click',()=>$('exportDialog').close());
       $('exportDialog').addEventListener('close',()=>{

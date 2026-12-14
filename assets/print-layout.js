@@ -22,7 +22,7 @@
     return Math.max(1,Math.ceil((word.length+(ipa||'').length)/25))+
       Math.max(1,Math.ceil(length/24))+1;
   }
-  function pages({title,author='',boards,book=false,sheets='both',glossary=[]}){
+  function pages({title,author='',boards,book=false,sheets='both',glossary=[],answerLayout='single'}){
     const result=[];
     const puzzlePages=sheets==='answers'?[]:boards.map((b,i)=>puzzle(b,i,false));
     if(book&&sheets!=='answers'){
@@ -37,7 +37,14 @@
       }
     }
     if(sheets!=='answers')puzzlePages.forEach(group=>result.push(...group));
-    if(sheets!=='puzzle')boards.forEach((b,i)=>result.push(...puzzle(b,i,true)));
+    if(sheets!=='puzzle' && answerLayout==='four'){
+      for(let start=0;start<boards.length;start+=4){
+        const cards=boards.slice(start,start+4).map((board,i)=>answerCard(board,start+i+1));
+        result.push(`<div class="answer-sheet">${cards.join('')}</div>`);
+      }
+    }else if(sheets!=='puzzle'){
+      boards.forEach((board,i)=>result.push(...puzzle(board,i,true)));
+    }
     const columns=book?splitBySpace(glossary,24,glossarySpace):[];
     for(let i=0;i<columns.length;i+=2){
       const left=columns[i], right=columns[i+1]||[];
@@ -46,6 +53,52 @@
       result.push(`<div class="eyebrow">СЛОВАРЬ / ENGLISH (US)</div><h1>Словарь</h1><p class="rules">Американское произношение · IPA${rows.some(row=>row[2]==='Ручная запись')?' · * ручная запись':''}</p><div class="glossary"><div>${column(left)}</div><div>${column(right)}</div></div>`);
     }
     return result.map((content,i)=>`<section class="page">${content}<footer><span>${esc(title)}</span><span>${i+1} / ${result.length}</span></footer></section>`);
+  }
+  const titleKey=name=>name.normalize('NFKC').toLowerCase().replace(/&/gu,' and ').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  function orderLabels(topics){
+    const counts=new Map();
+    for(const {name} of topics)counts.set(titleKey(name),(counts.get(titleKey(name))||0)+1);
+    return topics.map(({name},i)=>counts.get(titleKey(name))>1?`@${i+1} ${name}`:name);
+  }
+  function parsePrintOrder(text,topics){
+    const rows=text.trim().split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+    if(!rows.length)return {error:'Добавьте хотя бы одну тему.'};
+    const byName=new Map();
+    for(const topic of topics){
+      const key=titleKey(topic.name);
+      if(!byName.has(key))byName.set(key,[]);
+      byName.get(key).push(topic);
+    }
+    const ids=[], used=new Set();
+    for(const [i,row] of rows.entries()){
+      const numbered=!byName.has(titleKey(row)) && row.match(/^(?:№\s*)?(\d+)[.)\s]+(.+)$/u);
+      if(numbered && Number(numbered[1])!==i+1)return {error:`Строка ${i+1}: ожидается номер ${i+1}. Исправьте нумерацию или уберите номера.`};
+      const name=(numbered?numbered[2]:row).trim();
+      const indexed=name.match(/^@(\d+)\s+(.+)$/u);
+      const indexedTopic=indexed && topics[Number(indexed[1])-1];
+      const matches=indexed?(indexedTopic && titleKey(indexedTopic.name)===titleKey(indexed[2])?[indexedTopic]:[]):byName.get(titleKey(name))||[];
+      if(matches.length!==1){
+        const reason=matches.length?'есть несколько одноимённых тем':'тема не найдена';
+        return {error:`Строка ${i+1}, «${name}»: ${reason}. Выберите нужную тему из книги.`};
+      }
+      const id=matches[0].id;
+      if(used.has(id))return {error:`Строка ${i+1}: «${name}» уже есть в списке.`};
+      ids.push(id);used.add(id);
+    }
+    return {ids};
+  }
+  function answerCard(board,number){
+    const x=i=>(i%15+.5)*50;
+    const y=i=>(Math.floor(i/15)+.5)*60;
+    const inks=['#a9cdac','#b3c9df','#ddc2a2','#ceb9d1'];
+    const bands=(board.placements||[]).map(({cells},i)=>{
+      if(!cells?.length || !cells.every(n=>Number.isInteger(n)&&n>=0&&n<225))return '';
+      const first=cells[0],last=cells[cells.length-1];
+      return `<line x1="${x(first)}" y1="${y(first)}" x2="${x(last)}" y2="${y(last)}" stroke="${inks[i%inks.length]}"/>`;
+    }).join('');
+    const letters=(board.grid||[]).map((ch,i)=>
+      `<text x="${x(i)}" y="${y(i)+10}">${esc(ch)}</text>`).join('');
+    return `<article class="answer-card"><header><h2>${esc(board.name)}</h2><b>№ ${number}</b></header><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 900" role="img" aria-label="Ответ № ${number}"><g stroke-width="37" stroke-linecap="round" stroke-opacity=".72">${bands}</g><g text-anchor="middle" fill="#202521" font-family="Arial, sans-serif" font-size="29">${letters}</g></svg></article>`;
   }
   function answerRoutes(b){
     const paths=(b.placements||[]).map((placement,index)=>{
@@ -75,7 +128,8 @@
   }
   function documentHTML(title,content,preview=false){return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>
     @page{size:A4;margin:0}*{box-sizing:border-box}body{margin:0;background:#e9eae4;color:#222;font-family:Arial,sans-serif}.page{position:relative;width:210mm;height:297mm;padding:16mm 20mm 22mm;background:white;margin:0 auto 8mm;break-after:page;page-break-after:always;overflow-wrap:anywhere}.page:last-child{break-after:auto;page-break-after:auto}.eyebrow{font-size:8pt;letter-spacing:1.3pt;color:#777;margin-bottom:6mm}h1{font-size:20pt;line-height:1.15;font-weight:500;margin:0 0 4mm}h2{font-size:10pt;font-weight:500;margin:7mm 0 3mm}.rules{font-size:9pt;line-height:1.5;margin:0 0 8mm}.puzzle-heading{height:46mm}.long-name{font-size:13pt;line-height:1.1;margin-bottom:2mm}.grid{width:145mm;height:145mm;display:grid;grid-template-columns:repeat(15,1fr);grid-template-rows:repeat(15,1fr);border-top:.25mm solid #bbb;border-left:.25mm solid #bbb;margin:0 auto}.grid span{display:flex;align-items:center;justify-content:center;border-right:.25mm solid #bbb;border-bottom:.25mm solid #bbb;font:12pt monospace}.grid{position:relative}.answer-routes-print{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}.words{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2mm 5mm;font-size:8pt}.words span{break-inside:avoid}.words small{white-space:nowrap}.words.continuation{margin-top:10mm;row-gap:4mm}.words small{color:#666;font-size:6.5pt}footer{position:absolute;bottom:12mm;left:20mm;right:20mm;border-top:.2mm solid #ddd;padding-top:3mm;display:flex;justify-content:space-between;gap:5mm;font-size:7pt;color:#888}footer span:first-child{max-width:85%}.cover{min-height:247mm;display:flex;flex-direction:column;justify-content:center}.cover h1{font-size:42pt;line-height:1.12}.cover p{font-size:12pt;color:#777}.author{margin-top:20mm;font-size:11pt}.toc{font-size:9pt}.toc>div>span:last-child{flex:none}.toc>div{min-height:7mm;display:flex;justify-content:space-between;border-bottom:.2mm solid #eee;padding:1.5mm 0;gap:6mm}.glossary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9mm}.entry{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:0 2mm;border-bottom:.2mm solid #ddd;padding:1.2mm 0;font:9pt/1.2 Arial,sans-serif}.entry span{color:#444;min-width:0}.entry small{flex:1 0 100%;font-size:8pt}.controls{position:fixed;top:10px;right:10px;z-index:2;padding:10px;background:#fff;border:1px solid #ddd}.controls button{padding:8px 12px;cursor:pointer}@media print{body{background:#fff}.page{margin:0}.controls{display:none}}
+    .answer-sheet{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));column-gap:10mm;row-gap:9mm;height:253mm}.answer-card{display:grid;grid-template-rows:15mm minmax(0,1fr);align-content:start;min-width:0}.answer-card header{display:flex;align-items:flex-end;justify-content:space-between;gap:2mm;padding-bottom:2mm;border-bottom:.22mm solid #b8c3b8}.answer-card h2{margin:0;font:700 10pt/1.15 Arial,sans-serif;letter-spacing:.25pt}.answer-card b{flex:none;font:700 9pt Arial,sans-serif}.answer-card svg{display:block;width:100%;height:auto;margin-top:3mm}
     ${preview?'.page{margin:0;transform-origin:top left}html{overflow-x:hidden}body{background:white}@supports (zoom:calc(100vw / 210mm)){.page{zoom:min(1,calc(99vw / 210mm))}}@supports not (zoom:calc(100vw / 210mm)){@media(max-width:794px){.page{zoom:.62}}@media(max-width:500px){.page{zoom:.43}}@media(max-width:350px){.page{zoom:.29}}}':''}
     </style></head><body>${content}</body></html>`;}
-  return {pages,documentHTML,rules,esc};
+  return {pages,documentHTML,rules,esc,orderLabels,parsePrintOrder};
 });

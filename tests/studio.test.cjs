@@ -600,3 +600,63 @@ test('long entries reserve space on A4 and the contents preserve correct page nu
   assert.equal(dictionary.join('').match(/class="entry"/g).length,16);
   assert.equal(pages.length,1+contents.length+48+dictionary.length);
 });
+
+test('compact PDF preserves all letters, routes and row-major numbering for 50 boards',()=>{
+  const {api}=launch();
+  const boards=Array.from({length:50},(_,i)=>board(api,'Тема '+(i+1)));
+  boards[0].placements.push({word:'ЛУНА',cells:[47,32,17,2]});
+  const before=JSON.stringify(boards);
+  const pages=StudioPrint.pages({title:'Печать',book:true,boards,sheets:'answers',answerLayout:'four'});
+  assert.equal(pages.length,13);
+  const numbers=[];
+  for(const [i,page] of pages.entries()){
+    const {document}=parseHTML(page);
+    const cards=document.querySelectorAll('.answer-card');
+    assert.equal(cards.length,i===12?2:4);
+    for(const card of cards){
+      numbers.push(Number(card.querySelector('header b').textContent.replace('№ ','')));
+      assert.equal(card.querySelectorAll('svg text').length,225);
+    }
+  }
+  assert.deepEqual(numbers,Array.from({length:50},(_,i)=>i+1));
+  assert.match(pages[0],/x1="125" y1="210" x2="125" y2="30"/);
+  assert.equal(JSON.stringify(boards),before);
+});
+
+test('print order resolves titles strictly, reports ambiguous or missing rows and numbers',()=>{
+  const topics=['A & B','K-Pop','School','School','100 Years'].map((name,i)=>({name,id:String(i)}));
+  const parse=text=>StudioPrint.parsePrintOrder(text,topics);
+  assert.deepEqual(parse('1. k–pop\n2. A and B').ids,['1','0']);
+  assert.deepEqual(parse('@4 School\n100 Years').ids,['3','4']);
+  for(const input of ['School','@1 School','Missing','1. K-pop\n3. A & B','K-pop\nK–pop',''])assert.ok(parse(input).error,input);
+});
+
+test('book PDF selection and layout have independent undo, preserve grids, and keep JSON complete',()=>{
+  const {api,$}=launch();
+  const b=book(api);
+  b.topics.push({...board(api,'Третья','ВЕНЕРА'),id:'c'});
+  api.attachBook(b);api.openBook(b.id);api.openExport('book');
+  const before=JSON.stringify(b);
+  $('editPrintOrder').click();
+  $('printOrderText').value='1. Третья\n2. Первая';
+  $('printOrderText').oninput();$('applyPrintOrder').click();
+  const ids=()=>Array.from(api.exportData().boards,t=>t.id);
+  assert.deepEqual(ids(),['c','topic-a']);
+  Object.defineProperty($('answerLayout'),'value',{configurable:true,writable:true,value:'single'});
+  $('answerLayout').onchange();
+  $('undoPrintOrder').click();assert.deepEqual(ids(),['topic-a','topic-b','c']);
+  assert.equal(api.exportData().answerLayout,'single');
+  $('redoPrintOrder').click();$('undoAnswerLayout').click();
+  assert.deepEqual(ids(),['c','topic-a']);assert.equal(api.exportData().answerLayout,'four');
+  $('redoAnswerLayout').click();assert.equal(api.exportData().answerLayout,'single');
+  $('exportDialog').close();api.openExport('book');assert.deepEqual(ids(),['c','topic-a']);
+  assert.equal(JSON.stringify(b),before);
+  Object.defineProperty($('exportFormat'),'value',{configurable:true,writable:true,value:'json'});
+  api.renderExport();assert.equal(ids().length,3);assert.equal($('printTopicsOption').hidden,true);
+  $('exportFormat').value='pdf';b.topics.pop();api.renderExport();
+  assert.equal($('performExportButton').disabled,true);
+  assert.equal($('previewPageCount').textContent,'0 / 0');
+  $('editPrintOrder').click();assert.equal($('applyPrintOrder').disabled,true);
+  $('allPrintTopics').click();$('applyPrintOrder').click();
+  assert.deepEqual(ids(),['topic-a','topic-b']);
+});
